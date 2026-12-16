@@ -6,6 +6,7 @@ export type OrderStatus =
   | 'Processing'
   | 'Out for Delivery'
   | 'Delivered'
+  | 'Completed'
   | 'Cancelled';
 
 export type FulfillmentMethod = 'Delivery' | 'Store Pickup';
@@ -27,6 +28,12 @@ export interface Product {
 }
 
 export interface Order {
+  order_number?: string;
+  cash_received?: number | null;
+  change_amount?: number | null;
+  cashier_name?: string | null;
+  receipt_snapshot?: import('@/lib/pos-receipt').ReceiptSnapshot | null;
+  payment_status?: 'pending' | 'paid' | 'failed' | 'cancelled';
   id: string;
   user_id: string | null;
   customer_name: string;
@@ -43,7 +50,7 @@ export interface Order {
   status: OrderStatus;
   order_note: string | null;
   cashier_id?: string | null;
-  payment_method?: 'Cash' | 'Card' | 'QR' | 'Online';
+  payment_method?: 'Cash' | 'Card' | 'Bank' | 'QR' | 'Online' | 'PayHere';
   created_at: string;
   updated_at: string;
   order_items?: OrderItem[];
@@ -73,6 +80,7 @@ export interface Profile {
 }
 
 export interface StoreSettings {
+  receipt_config?: import('@/lib/pos-receipt').ReceiptConfig;
   id: string;
   hq_lat: number;
   hq_lng: number;

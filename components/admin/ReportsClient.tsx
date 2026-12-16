@@ -235,8 +235,8 @@ export default function ReportsClient() {
   const pickupPct = totalRevenue > 0 ? (pickupRev / totalRevenue) * 100 : 0;
 
   // Order Status Pie/Donut Chart Data
-  const orderStatuses = ['Pending', 'Confirmed', 'Processing', 'Out for Delivery', 'Delivered', 'Cancelled'];
-  const statusColors = ['#e2a535', '#a8b347', '#BEC96A', '#b8860b', '#10b981', '#ef4444'];
+  const orderStatuses = ['Pending', 'Confirmed', 'Processing', 'Out for Delivery', 'Delivered', 'Completed', 'Cancelled'];
+  const statusColors = ['#e2a535', '#a8b347', '#BEC96A', '#b8860b', '#10b981', '#059669', '#ef4444'];
   const pieData = orderStatuses.map((status, index) => {
     const count = orders.filter(o => o.status === status).length;
     const value = totalOrders > 0 ? (count / totalOrders) * 100 : 0;

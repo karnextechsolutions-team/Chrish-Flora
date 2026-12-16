@@ -11,6 +11,7 @@ const statusStyles: Record<string, string> = {
   Processing:       'bg-purple-50 text-purple-800 border-purple-100',
   'Out for Delivery':'bg-orange-50 text-orange-800 border-orange-100',
   Delivered:        'bg-green-50 text-green-800 border-green-100',
+  Completed:        'bg-green-50 text-green-800 border-green-100',
   Cancelled:        'bg-red-50 text-red-800 border-red-100',
 };
 
@@ -21,6 +22,7 @@ const filterTabs = [
   { label: 'Processing', value: 'Processing' },
   { label: 'Out for Delivery', value: 'Out for Delivery' },
   { label: 'Delivered', value: 'Delivered' },
+  { label: 'Completed', value: 'Completed' },
   { label: 'Cancelled', value: 'Cancelled' },
 ];
 

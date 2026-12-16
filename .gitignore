@@ -15,3 +15,11 @@ public/sw.js
 public/sw.js.map
 public/workbox-*.js
 public/workbox-*.js.map
+
+.env
+.env.*
+!.env.example
+!.env.local.example
+node_modules/
+.next/
+*.tsbuildinfo

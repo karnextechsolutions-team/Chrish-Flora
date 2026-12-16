@@ -7,6 +7,7 @@ const statusStyles: Record<OrderStatus, string> = {
   Processing:       'bg-purple-100 text-purple-800 border-purple-200',
   'Out for Delivery':'bg-orange-100 text-orange-800 border-orange-200',
   Delivered:        'bg-green-100 text-green-800 border-green-200',
+  Completed:        'bg-green-100 text-green-800 border-green-200',
   Cancelled:        'bg-red-100 text-red-800 border-red-200',
 };
 

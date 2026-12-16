@@ -1,4 +1,5 @@
 'use client';
+import { orderLabel } from '@/lib/pos-receipt';
 // components/admin/AdminOrdersClient.tsx
 import { useState, useEffect } from 'react';
 import Image from 'next/image';
@@ -9,7 +10,7 @@ import OrderStatusBadge from './OrderStatusBadge';
 import { formatPhoneForWhatsApp } from '@/lib/whatsapp';
 
 const ORDER_STATUSES: OrderStatus[] = [
-  'Pending', 'Confirmed', 'Processing', 'Out for Delivery', 'Delivered', 'Cancelled'
+  'Pending', 'Confirmed', 'Processing', 'Out for Delivery', 'Delivered', 'Completed', 'Cancelled'
 ];
 
 interface Props { initialOrders: Order[] }
@@ -95,7 +96,7 @@ export default function AdminOrdersClient({ initialOrders }: Props) {
                 onClick={() => setSelected(order)}
               >
                 <td className="px-6 py-4">
-                  <p className="text-xs text-gray-400">{order.id.slice(0, 8)}...</p>
+                  <p className="text-xs text-gray-400">{orderLabel(order)}</p>
                   <p className="text-xs text-gray-400">{new Date(order.created_at).toLocaleDateString('en-LK')}</p>
                 </td>
                 <td className="px-6 py-4">
@@ -129,7 +130,7 @@ export default function AdminOrdersClient({ initialOrders }: Props) {
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
-                          const message = `🌸 *Chrish Flora* - Order Update\n\nDear ${order.customer_name},\n\nYour order *${order.id.slice(0,8).toUpperCase()}* status: *${order.status}*\n\nTotal: LKR ${order.total.toLocaleString()}\n\nThank you! 🌸`;
+                          const message = `🌸 *Chrish Flora* - Order Update\n\nDear ${order.customer_name},\n\nYour order *${orderLabel(order)}* status: *${order.status}*\n\nTotal: LKR ${order.total.toLocaleString()}\n\nThank you! 🌸`;
                           const phone = formatPhoneForWhatsApp(order.customer_phone);
                           window.open(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`, '_blank');
                         }}
@@ -170,7 +171,7 @@ export default function AdminOrdersClient({ initialOrders }: Props) {
                 <h3 className="font-sans text-sm font-semibold text-flora-brown">{order.customer_name}</h3>
                 <p className="text-xs text-gray-400 font-sans">{new Date(order.created_at).toLocaleDateString('en-LK')}</p>
               </div>
-              <span className="text-xs text-gray-400 font-mono">#{order.id.slice(0, 8)}</span>
+              <span className="text-xs text-gray-400 font-mono">#{orderLabel(order)}</span>
             </div>
 
             {/* Middle: Status badge + fulfillment method */}
@@ -194,7 +195,7 @@ export default function AdminOrdersClient({ initialOrders }: Props) {
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
-                      const message = `🌸 *Chrish Flora* - Order Update\n\nDear ${order.customer_name},\n\nYour order *${order.id.slice(0,8).toUpperCase()}* status: *${order.status}*\n\nTotal: LKR ${order.total.toLocaleString()}\n\nThank you! 🌸`;
+                      const message = `🌸 *Chrish Flora* - Order Update\n\nDear ${order.customer_name},\n\nYour order *${orderLabel(order)}* status: *${order.status}*\n\nTotal: LKR ${order.total.toLocaleString()}\n\nThank you! 🌸`;
                       const phone = formatPhoneForWhatsApp(order.customer_phone);
                       window.open(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`, '_blank');
                     }}
@@ -266,7 +267,7 @@ export default function AdminOrdersClient({ initialOrders }: Props) {
                     {selected.customer_phone && selected.customer_phone !== 'N/A' && (
                       <button
                         onClick={() => {
-                          const msg = `🌸 Hello ${selected.customer_name}! Your Chrish Flora order (${selected.id.slice(0,8).toUpperCase()}) is *${selected.status}*. Total: LKR ${selected.total.toLocaleString()}. Thank you! 🌸`;
+                          const msg = `🌸 Hello ${selected.customer_name}! Your Chrish Flora order (${orderLabel(selected)}) is *${selected.status}*. Total: LKR ${selected.total.toLocaleString()}. Thank you! 🌸`;
                           window.open(`https://wa.me/${formatPhoneForWhatsApp(selected.customer_phone)}?text=${encodeURIComponent(msg)}`, '_blank');
                         }}
                         className="ml-auto flex items-center gap-1.5 bg-[#25D366] text-white text-xs font-sans px-3 py-1.5 rounded-full hover:bg-[#1DA855] transition-colors shrink-0"

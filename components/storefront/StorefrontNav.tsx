@@ -74,17 +74,7 @@ export default function StorefrontNav({ cartOpen, setCartOpen }: StorefrontNavPr
 
           {/* Mobile Center: Logo & Brand Name */}
           <Link href="/storefront" className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center gap-2 select-none">
-            <svg width="20" height="20" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" className="text-gold shrink-0">
-              <circle cx="18" cy="18" r="4" fill="currentColor" />
-              <circle cx="18" cy="11" r="7" fill="currentColor" opacity="0.8" />
-              <circle cx="18" cy="25" r="7" fill="currentColor" opacity="0.8" />
-              <circle cx="11" cy="18" r="7" fill="currentColor" opacity="0.8" />
-              <circle cx="25" cy="18" r="7" fill="currentColor" opacity="0.8" />
-              <circle cx="13" cy="13" r="5" fill="currentColor" opacity="0.6" />
-              <circle cx="23" cy="23" r="5" fill="currentColor" opacity="0.6" />
-              <circle cx="13" cy="23" r="5" fill="currentColor" opacity="0.6" />
-              <circle cx="23" cy="13" r="5" fill="currentColor" opacity="0.6" />
-            </svg>
+            <img src="/branding/chrish-logo.webp" alt="Chrish Flora logo" className="h-8 w-8 object-contain rounded shrink-0" />
             <span className="font-serif italic text-xl text-brown-dark font-medium leading-none mt-0.5">
               Chrish Flora
             </span>
@@ -109,17 +99,7 @@ export default function StorefrontNav({ cartOpen, setCartOpen }: StorefrontNavPr
         <div className="hidden md:flex max-w-7xl mx-auto px-6 h-[72px] items-center justify-between w-full">
           {/* Desktop Left: Logo */}
           <Link href="/storefront" className="flex items-center gap-2 select-none">
-            <svg width="24" height="24" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" className="text-gold shrink-0">
-              <circle cx="18" cy="18" r="4" fill="currentColor" />
-              <circle cx="18" cy="11" r="7" fill="currentColor" opacity="0.8" />
-              <circle cx="18" cy="25" r="7" fill="currentColor" opacity="0.8" />
-              <circle cx="11" cy="18" r="7" fill="currentColor" opacity="0.8" />
-              <circle cx="25" cy="18" r="7" fill="currentColor" opacity="0.8" />
-              <circle cx="13" cy="13" r="5" fill="currentColor" opacity="0.6" />
-              <circle cx="23" cy="23" r="5" fill="currentColor" opacity="0.6" />
-              <circle cx="13" cy="23" r="5" fill="currentColor" opacity="0.6" />
-              <circle cx="23" cy="13" r="5" fill="currentColor" opacity="0.6" />
-            </svg>
+            <img src="/branding/chrish-logo.webp" alt="Chrish Flora logo" className="h-11 w-11 object-contain rounded shrink-0" />
             <span className="font-serif italic text-2xl text-brown-dark font-semibold leading-none">
               Chrish Flora
             </span>

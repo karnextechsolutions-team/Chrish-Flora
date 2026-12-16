@@ -16,7 +16,7 @@ export default function AdminDashboardClient({ totalOrders, pendingOrders, recen
   const stats = [
     { label: 'Total Orders', value: totalOrders, icon: ShoppingBag, color: 'bg-blue-50 text-blue-600' },
     { label: 'Pending Orders', value: pendingOrders, icon: Clock, color: 'bg-yellow-50 text-yellow-600' },
-    { label: 'Delivered', value: recentOrders.filter(o => o.status === 'Delivered').length, icon: CheckCircle, color: 'bg-green-50 text-green-600' },
+    { label: 'Delivered / Completed', value: recentOrders.filter(o => o.status === 'Delivered' || o.status === 'Completed').length, icon: CheckCircle, color: 'bg-green-50 text-green-600' },
     { label: 'Low Stock Items', value: lowStockProducts.filter(p => p.quantity < 5).length, icon: Package, color: 'bg-red-50 text-red-600' },
   ];
 

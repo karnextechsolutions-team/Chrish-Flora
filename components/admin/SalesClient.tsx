@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import type { Order, OrderStatus } from '@/types';
+import { orderLabel, printOrderReceipt } from '@/lib/pos-receipt';
 import OrderStatusBadge from './OrderStatusBadge';
 import { formatPhoneForWhatsApp, generateReceiptMessage, shareOnWhatsApp } from '@/lib/whatsapp';
 
@@ -17,7 +18,7 @@ interface Props {
 }
 
 const ORDER_STATUSES: OrderStatus[] = [
-  'Pending', 'Confirmed', 'Processing', 'Out for Delivery', 'Delivered', 'Cancelled'
+  'Pending', 'Confirmed', 'Processing', 'Out for Delivery', 'Delivered', 'Completed', 'Cancelled'
 ];
 
 export default function SalesClient({ initialOrders, storeSettings }: Props) {
@@ -64,7 +65,7 @@ export default function SalesClient({ initialOrders, storeSettings }: Props) {
 
   // Helper: Derived Payment Status
   const getPaymentStatus = (order: Order): 'Paid' | 'Pending' | 'Failed' => {
-    if ((order as any).payment_status) return (order as any).payment_status;
+    if (order.payment_status) return order.payment_status === 'paid' ? 'Paid' : order.payment_status === 'pending' ? 'Pending' : 'Failed';
     if (order.status === 'Cancelled') return 'Failed';
     if (order.status === 'Pending') return 'Pending';
     return 'Paid';
@@ -123,7 +124,7 @@ export default function SalesClient({ initialOrders, storeSettings }: Props) {
     // 1. Text Search
     const searchLower = searchQuery.toLowerCase();
     const matchesSearch = 
-      o.id.toLowerCase().includes(searchLower) ||
+      o.id.toLowerCase().includes(searchLower) || orderLabel(o).toLowerCase().includes(searchLower) ||
       o.customer_name.toLowerCase().includes(searchLower) ||
       o.customer_phone.toLowerCase().includes(searchLower) ||
       (o.customer_email && o.customer_email.toLowerCase().includes(searchLower));
@@ -217,14 +218,16 @@ export default function SalesClient({ initialOrders, storeSettings }: Props) {
   const qrCount = filteredOrders.filter(o => o.payment_method === 'QR').length;
   const payHereCount = filteredOrders.filter(o => !o.payment_method || o.payment_method === 'Online' || (o.payment_method as string) === 'PayHere').length;
 
-  const totalPayMethods = cashCount + cardCount + qrCount + payHereCount;
+  const bankCount = filteredOrders.filter(o => o.payment_method === 'Bank').length;
+  const totalPayMethods = cashCount + cardCount + qrCount + payHereCount + bankCount;
+  const bankPercent = totalPayMethods ? Math.round(bankCount / totalPayMethods * 100) : 0;
   const cashPercent = totalPayMethods > 0 ? Math.round((cashCount / totalPayMethods) * 100) : 0;
   const cardPercent = totalPayMethods > 0 ? Math.round((cardCount / totalPayMethods) * 100) : 0;
   const qrPercent = totalPayMethods > 0 ? Math.round((qrCount / totalPayMethods) * 100) : 0;
   const payherePercent = totalPayMethods > 0 ? Math.round((payHereCount / totalPayMethods) * 100) : 0;
 
   // 2. Order Status Breakdown
-  const deliveredCount = filteredOrders.filter(o => o.status === 'Delivered').length;
+  const deliveredCount = filteredOrders.filter(o => o.status === 'Delivered' || o.status === 'Completed').length;
   const processingCount = filteredOrders.filter(o => o.status === 'Processing' || o.status === 'Confirmed').length;
   const pendingStatusCount = filteredOrders.filter(o => o.status === 'Pending').length;
   const cancelledCount = filteredOrders.filter(o => o.status === 'Cancelled').length;
@@ -240,170 +243,7 @@ export default function SalesClient({ initialOrders, storeSettings }: Props) {
   const pickupCount = filteredOrders.filter(o => o.fulfillment_method === 'Store Pickup').length;
 
   // --- Thermal Receipt Printing Helper ---
-  const printReceipt = (order: Order) => {
-    const cashierName = order.cashier_id ? 'Cashier Staff' : 'Storefront Guest';
-    const itemsListHTML = (order.order_items || []).map(item => {
-      const addonLines = (item.order_item_addons || [])
-        .map(oa => `
-          <div class="row" style="padding-left:12px; color:#666; font-size:10px;">
-            <span>↳ ${oa.addon_name}</span>
-            <span class="tabular">+LKR ${Number(oa.addon_price).toLocaleString('en-LK')}</span>
-          </div>
-        `).join('');
-
-      return `
-        <div class="row">
-          <span class="item-name">${item.product?.name || 'Flower Arrangement'}</span>
-          <span>&times;${item.quantity}</span>
-          <span class="tabular">LKR ${(item.quantity * item.unit_price).toLocaleString('en-LK')}</span>
-        </div>
-        <div style="color:#666;font-size:9px;margin-bottom:6px">
-          ${item.product?.sku || ''}
-        </div>
-        ${addonLines}
-      `;
-    }).join('');
-
-    const receiptHTML = `
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <title>Receipt - ${order.id.slice(0, 8)}</title>
-        <style>
-          * { margin: 0; padding: 0; box-sizing: border-box; }
-          body { 
-            font-family: Arial, sans-serif;
-            font-size: 11px;
-            color: #000;
-            width: 80mm;
-            padding: 8mm 4mm;
-            line-height: 1.4;
-          }
-          .center { text-align: center; }
-          .bold { font-weight: bold; }
-          .gold { color: #C9962A; }
-          .divider { 
-            border-top: 1px dashed #777; 
-            margin: 8px 0; 
-          }
-          .row { 
-            display: flex; 
-            justify-content: space-between; 
-            margin: 3px 0; 
-          }
-          .total-row { 
-            font-size: 13px; 
-            font-weight: bold; 
-            margin-top: 6px; 
-          }
-          .header { margin-bottom: 10px; }
-          .logo { font-size: 16px; font-weight: bold; font-family: Georgia, serif; }
-          .item-name { flex: 1; padding-right: 8px; }
-          .tabular { font-variant-numeric: tabular-nums; }
-          @media print {
-            @page { margin: 0; size: 80mm auto; }
-          }
-        </style>
-      </head>
-      <body>
-        <div class="header center">
-          <div class="logo gold">Chrish Flora</div>
-          <div>Luxury Floral Boutique</div>
-          <div>Colombo, Sri Lanka</div>
-          <div>chrishflora.com</div>
-        </div>
-        
-        <div class="divider"></div>
-        
-        <div class="row">
-          <span>Order ID:</span>
-          <span class="bold">#${order.id.slice(0, 8).toUpperCase()}</span>
-        </div>
-        <div class="row">
-          <span>Date:</span>
-          <span>${new Date(order.created_at).toLocaleDateString('en-LK')}</span>
-        </div>
-        <div class="row">
-          <span>Time:</span>
-          <span>${new Date(order.created_at).toLocaleTimeString('en-LK', { hour: '2-digit', minute: '2-digit' })}</span>
-        </div>
-        <div class="row">
-          <span>Customer:</span>
-          <span>${order.customer_name}</span>
-        </div>
-        <div class="row">
-          <span>Phone:</span>
-          <span>${order.customer_phone}</span>
-        </div>
-        <div class="row">
-          <span>Fulfillment:</span>
-          <span>${order.fulfillment_method}</span>
-        </div>
-        ${order.requested_delivery_date ? `
-        <div class="row">
-          <span>Req. Date:</span>
-          <span class="bold">${order.requested_delivery_date}</span>
-        </div>
-        ` : ''}
-        ${order.requested_delivery_time ? `
-        <div class="row">
-          <span>Req. Time:</span>
-          <span class="bold">${order.requested_delivery_time}</span>
-        </div>
-        ` : ''}
-        <div class="row">
-          <span>Payment:</span>
-          <span>${order.payment_method || 'Online'}</span>
-        </div>
-        <div class="row">
-          <span>Cashier:</span>
-          <span>${cashierName}</span>
-        </div>
-        
-        <div class="divider"></div>
-        
-        <div class="bold" style="margin-bottom:6px">ITEMS</div>
-        ${itemsListHTML}
-        
-        <div class="divider"></div>
-        
-        <div class="row">
-          <span>Subtotal</span>
-          <span class="tabular">LKR ${order.subtotal.toLocaleString('en-LK')}</span>
-        </div>
-        <div class="row">
-          <span>Delivery</span>
-          <span class="tabular">LKR ${order.delivery_charge.toLocaleString('en-LK')}</span>
-        </div>
-        
-        <div class="divider"></div>
-        
-        <div class="row total-row">
-          <span>TOTAL</span>
-          <span class="tabular gold font-bold">LKR ${order.total.toLocaleString('en-LK')}</span>
-        </div>
-        
-        <div class="divider"></div>
-        
-        <div class="center" style="margin-top:10px">
-          <div class="gold bold" style="font-size:12px">Thank You!</div>
-          <div style="font-size:9px;color:#555">Please retain this receipt for returns or exchanges.</div>
-        </div>
-      </body>
-      </html>
-    `;
-
-    const printWindow = window.open('', '_blank', 'width=450,height=650');
-    if (printWindow) {
-      printWindow.document.write(receiptHTML);
-      printWindow.document.close();
-      printWindow.focus();
-      setTimeout(() => {
-        printWindow.print();
-        printWindow.close();
-      }, 250);
-    }
-  };
+  const printReceipt = (order: Order) => printOrderReceipt(order,storeSettings);
 
   // --- Export CSV Helper ---
   const handleExportCSV = () => {
@@ -419,7 +259,7 @@ export default function SalesClient({ initialOrders, storeSettings }: Props) {
     ];
     
     const rows = filteredOrders.map(o => [
-      o.id.slice(0, 8).toUpperCase(),
+      orderLabel(o),
       new Date(o.created_at).toLocaleDateString('en-LK'),
       new Date(o.created_at).toLocaleTimeString('en-LK'),
       o.customer_name,
@@ -623,7 +463,8 @@ export default function SalesClient({ initialOrders, storeSettings }: Props) {
               <option value="All">All Payment Methods</option>
               <option value="Cash">Cash</option>
               <option value="Card">Card</option>
-              <option value="QR">QR Code</option>
+              <option value="Bank">Bank Transfer</option>
+               <option value="QR">QR Code</option>
               <option value="Online">Online / PayHere</option>
             </select>
 
@@ -677,7 +518,8 @@ export default function SalesClient({ initialOrders, storeSettings }: Props) {
             {[
               { label: 'Cash', percent: cashPercent, color: 'bg-emerald-500' },
               { label: 'Card', percent: cardPercent, color: 'bg-blue-500' },
-              { label: 'QR', percent: qrPercent, color: 'bg-purple-500' },
+              { label: 'Bank', percent: bankPercent, color: 'bg-emerald-500' },
+               { label: 'QR', percent: qrPercent, color: 'bg-purple-500' },
               { label: 'Online / PayHere', percent: payherePercent, color: 'bg-gold' },
             ].map(item => (
               <div key={item.label} className="flex items-center gap-3">
@@ -696,7 +538,7 @@ export default function SalesClient({ initialOrders, storeSettings }: Props) {
           <h3 className="font-serif text-sm font-bold text-flora-brown uppercase tracking-wider">Order Status</h3>
           <div className="space-y-2.5 font-sans text-xs">
             {[
-              { label: 'Delivered', percent: deliveredPercent, color: 'bg-green-500' },
+              { label: 'Delivered / Completed', percent: deliveredPercent, color: 'bg-green-500' },
               { label: 'Processing', percent: processingPercent, color: 'bg-purple-500' },
               { label: 'Pending', percent: pendingStatusPercent, color: 'bg-amber-500' },
               { label: 'Cancelled', percent: cancelledPercent, color: 'bg-red-500' },
@@ -799,7 +641,7 @@ export default function SalesClient({ initialOrders, storeSettings }: Props) {
                   {/* Order ID */}
                   <td className="px-4 py-4">
                     <p className="font-mono text-xs font-semibold text-gray-800">
-                      #{order.id.slice(0, 8).toUpperCase()}
+                      #{orderLabel(order)}
                     </p>
                     <div className="mt-1">
                       {isPosSale ? (
@@ -837,7 +679,7 @@ export default function SalesClient({ initialOrders, storeSettings }: Props) {
                           {order.customer_phone && order.customer_phone !== 'N/A' && (
                             <button
                               onClick={() => {
-                                const msg = `🌸 Hello ${order.customer_name}! Receipt update for Order (${order.id.slice(0, 8).toUpperCase()}): Status: ${order.status}. Thank you! 🌸`;
+                                const msg = `🌸 Hello ${order.customer_name}! Receipt update for Order (${orderLabel(order)}): Status: ${order.status}. Thank you! 🌸`;
                                 window.open(`https://wa.me/${formatPhoneForWhatsApp(order.customer_phone)}?text=${encodeURIComponent(msg)}`, '_blank');
                               }}
                               className="text-emerald-500 hover:text-emerald-600 transition-colors"
@@ -943,7 +785,9 @@ export default function SalesClient({ initialOrders, storeSettings }: Props) {
                       <button
                         onClick={() => {
                           const msg = generateReceiptMessage({
-                            orderId: order.id,
+                            orderId: orderLabel(order),
+                             cashReceived: order.cash_received,
+                             changeAmount: order.change_amount,
                             customerName: order.customer_name,
                             items: (order.order_items || []).map(item => ({
                               name: item.product?.name || 'Flower arrangement',
@@ -1017,7 +861,7 @@ export default function SalesClient({ initialOrders, storeSettings }: Props) {
               {/* Top Row: ID & Status Badge */}
               <div className="flex justify-between items-center">
                 <span className="font-mono text-xs font-semibold text-gray-800">
-                  #{order.id.slice(0, 8).toUpperCase()}
+                  #{orderLabel(order)}
                 </span>
                 <div className="flex items-center gap-2">
                   {isPosSale ? (
@@ -1038,7 +882,7 @@ export default function SalesClient({ initialOrders, storeSettings }: Props) {
                     {order.customer_phone && order.customer_phone !== 'N/A' && (
                       <button
                         onClick={() => {
-                          const msg = `🌸 Hello ${order.customer_name}! Your Chrish Flora order (${order.id.slice(0, 8).toUpperCase()}) status: ${order.status}. Thank you! 🌸`;
+                          const msg = `🌸 Hello ${order.customer_name}! Your Chrish Flora order (${orderLabel(order)}) status: ${order.status}. Thank you! 🌸`;
                           window.open(`https://wa.me/${formatPhoneForWhatsApp(order.customer_phone)}?text=${encodeURIComponent(msg)}`, '_blank');
                         }}
                         className="text-emerald-500"
@@ -1204,7 +1048,9 @@ export default function SalesClient({ initialOrders, storeSettings }: Props) {
                     <button
                       onClick={() => {
                         const msg = generateReceiptMessage({
-                          orderId: selected.id,
+                          orderId: orderLabel(selected),
+                             cashReceived: selected.cash_received,
+                             changeAmount: selected.change_amount,
                           customerName: selected.customer_name,
                           items: (selected.order_items || []).map(item => ({
                             name: item.product?.name || 'Flower arrangement',
@@ -1395,7 +1241,9 @@ export default function SalesClient({ initialOrders, storeSettings }: Props) {
                 type="button"
                 onClick={() => {
                   const msg = generateReceiptMessage({
-                    orderId: selected.id,
+                    orderId: orderLabel(selected),
+                             cashReceived: selected.cash_received,
+                             changeAmount: selected.change_amount,
                     customerName: selected.customer_name,
                     items: (selected.order_items || []).map(item => ({
                       name: item.product?.name || 'Flower arrangement',

@@ -24,6 +24,8 @@ export const formatPhoneForWhatsApp = (phone: string): string => {
  */
 export const generateReceiptMessage = (receiptData: {
   orderId: string;
+  cashReceived?: number | null;
+  changeAmount?: number | null;
   customerName: string;
   items: Array<{
     name: string;
@@ -60,7 +62,7 @@ _Luxury Floral Boutique, Colombo_
 📋 *RECEIPT*
 ━━━━━━━━━━━━━━━
 
-*Order ID:* ${receiptData.orderId.slice(0, 8).toUpperCase()}
+*Order ID:* ${/^ch-\d+$/.test(receiptData.orderId) ? receiptData.orderId : receiptData.orderId.slice(0, 8).toUpperCase()}
 *Date:* ${receiptData.dateTime}
 *Cashier:* ${receiptData.cashierName}
 
@@ -79,7 +81,7 @@ ${itemLines}
 Subtotal:        LKR ${receiptData.subtotal.toLocaleString()}
 Delivery:         LKR ${receiptData.deliveryCharge.toLocaleString()}
 
-*TOTAL:  LKR ${receiptData.grandTotal.toLocaleString()}*
+*TOTAL:  LKR ${receiptData.grandTotal.toLocaleString()}*${receiptData.cashReceived != null ? `\nCash received: LKR ${Number(receiptData.cashReceived).toFixed(2)}\nChange: LKR ${Number(receiptData.changeAmount).toFixed(2)}` : ''}
 ━━━━━━━━━━━━━━━
 
 ✅ *Payment Received. Thank you!*

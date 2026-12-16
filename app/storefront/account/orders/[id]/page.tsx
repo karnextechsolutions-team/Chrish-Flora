@@ -26,6 +26,7 @@ const STATUS_COLORS: Record<string, string> = {
   Processing:       'bg-purple-100 text-purple-700 border-purple-200',
   'Out for Delivery':'bg-orange-100 text-orange-700 border-orange-200',
   Delivered:        'bg-green-100 text-green-700 border-green-200',
+  Completed:        'bg-green-100 text-green-700 border-green-200',
   Cancelled:        'bg-red-100 text-red-700 border-red-200',
 };
 
@@ -77,7 +78,7 @@ export default async function OrderDetailPage({
   const items = order.order_items || [];
   const isCancelled = order.status === 'Cancelled';
   const currentStepIndex = STATUS_STEPS.indexOf(
-    order.status as any
+    (order.status === 'Completed' ? 'Delivered' : order.status) as any
   );
 
   // WhatsApp message

@@ -5,6 +5,7 @@ import Image from 'next/image';
 import { Search, ShoppingCart, Plus, Minus, Trash2, Printer, RefreshCw } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import type { Product, CartItem } from '@/types';
+import { cashCalculation, money, receiptDetails, safeLogo, orderLabel, printOrderReceipt } from '@/lib/pos-receipt';
 import { generateReceiptMessage, shareOnWhatsApp } from '@/lib/whatsapp';
 
 interface Props {
@@ -32,7 +33,11 @@ export default function POSClient({ initialProducts }: Props) {
   const [searchingCustomer, setSearchingCustomer] = useState(false);
   const [searchFeedback, setSearchFeedback] = useState('');
   const [orderNote, setOrderNote] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<'Cash' | 'Card' | 'QR'>('Cash');
+  const [paymentMethod, setPaymentMethod] = useState<'Cash' | 'Card' | 'Bank' | 'QR'>('Cash');
+  const [cashInput, setCashInput] = useState('');
+  const [confirmedPayment, setConfirmedPayment] = useState(false);
+  const saleId = useRef<string | null>(null);
+  const saleLock = useRef(false);
 
   // Checkout Success / Receipt State
   const [completing, setCompleting] = useState(false);
@@ -205,70 +210,30 @@ export default function POSClient({ initialProducts }: Props) {
       return;
     }
 
+    if (saleLock.current || showReceipt) return;
+    if (paymentMethod === 'Cash' && !cash.enough) { alert('Enter sufficient cash received.'); return; }
+    if (paymentMethod !== 'Cash' && !confirmedPayment) { alert('Confirm the payment has been received.'); return; }
+    saleLock.current = true;
     setCompleting(true);
 
     try {
-      const subtotal = cart.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
-      const total = subtotal; // delivery_charge is 0 for POS
-
-      // Handle email validation for Walk-in (since DB order email field is NOT NULL)
-      const emailForOrder = customerEmail.trim() || `walkin-${customerPhone.trim()}@chrishflora.lk`;
-
-      // 1. Create the order
-      const { data: order, error: orderError } = await supabase
-        .from('orders')
-        .insert({
-          user_id: customerMode === 'walk-in' ? null : customerId,
-          customer_name: customerName,
-          customer_email: emailForOrder,
-          customer_phone: customerPhone,
-          fulfillment_method: 'Store Pickup',
-          delivery_charge: 0,
-          subtotal,
-          total,
-          status: 'Confirmed',
-          order_note: orderNote || null,
-          cashier_id: cashier?.id || null,
-          payment_method: paymentMethod
-        })
-        .select()
-        .single();
-
-      if (orderError) throw orderError;
-
-      // 2. Create the order items
-      const orderItems = cart.map(item => ({
-        order_id: order.id,
-        product_id: item.product.id,
-        quantity: item.quantity,
-        unit_price: item.product.price
-      }));
-
-      const { error: itemsError } = await supabase
-        .from('order_items')
-        .insert(orderItems);
-
-      if (itemsError) throw itemsError;
-
-      // 3. Decrement stock for each item using RPC
-      for (const item of cart) {
-        const { error: rpcError } = await supabase.rpc('decrement_stock', {
-          p_product_id: item.product.id,
-          p_quantity: item.quantity
-        });
-        if (rpcError) console.error(`RPC stock decrement failed:`, rpcError);
-      }
-
-      // 4. Update local stock quantities
-      setProducts(prev => {
-        return prev.map(p => {
-          const cartItem = cart.find(item => item.product.id === p.id);
-          if (cartItem) {
-            return { ...p, quantity: Math.max(0, p.quantity - cartItem.quantity) };
-          }
-          return p;
-        });
+      const id = saleId.current || crypto.randomUUID();
+      saleId.current = id;
+      const { data: order, error: orderError } = await supabase.rpc('chrish_complete_pos_sale', {
+        p_order_id: id, p_customer_id: customerMode === 'walk-in' ? null : customerId,
+        p_name: customerName, p_email: customerEmail.trim() || `walkin-${customerPhone.trim()}@chrishflora.lk`,
+        p_phone: customerPhone, p_note: orderNote || null, p_method: paymentMethod,
+        p_cash: paymentMethod === 'Cash' ? cash.received : null, p_total: subtotal,
+        p_items: cart.map(item => ({product_id: item.product.id, quantity: item.quantity}))
       });
+      if (orderError) throw orderError;
+      if (!order?.id || !Array.isArray(order.order_items)) throw Error('Sale response missing. Retry the same sale to recover it.');
+      const savedItems: CartItem[] = order.order_items.map((item: any) => ({
+        product: {...item.product, price: Number(item.unit_price)}, quantity: item.quantity, cartItemId: item.id
+      }));
+      const {data: refreshed} = await supabase.from('products').select('*').eq('is_active',true).order('name');
+      if (refreshed) setProducts(refreshed);
+      else setProducts(prev => prev.map(p => ({...p,quantity:Math.max(0,p.quantity-(savedItems.find(i=>i.product.id===p.id)?.quantity||0))})));
 
       // Play sound chime
       playSuccessChime();
@@ -276,12 +241,13 @@ export default function POSClient({ initialProducts }: Props) {
       // 5. Store order for the receipt modal
       setCreatedOrder({
         ...order,
-        items: cart
+        items: savedItems
       });
       setShowReceipt(true);
     } catch (err: any) {
       alert(`Error completing checkout: ${err.message}`);
     } finally {
+      saleLock.current = false;
       setCompleting(false);
     }
   };
@@ -297,14 +263,20 @@ export default function POSClient({ initialProducts }: Props) {
     setSearchFeedback('');
     setOrderNote('');
     setPaymentMethod('Cash');
+    setCashInput('');
+    setConfirmedPayment(false);
+    saleId.current = null;
     setCreatedOrder(null);
     setShowReceipt(false);
   };
 
-  const subtotal = cart.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
+  const subtotal = Math.round(cart.reduce((sum, item) => sum + Math.round(Number(item.product.price)*100) * item.quantity, 0))/100;
+  const cash = cashCalculation(subtotal,cashInput);
+  const bill = receiptDetails(createdOrder?.receipt_snapshot);
+  useEffect(() => {setConfirmedPayment(false);}, [subtotal, paymentMethod]);
 
   return (
-    <div className="h-full flex flex-col md:flex-row overflow-hidden bg-gray-50 font-sans">
+    <div className={`h-full flex flex-col md:flex-row overflow-hidden bg-gray-50 font-sans ${completing ? 'pointer-events-none' : ''}`} aria-busy={completing}>
       {/* Mobile Sticky Tab Bar */}
       <div className="md:hidden flex bg-white border-b border-gray-200 sticky top-0 z-20 shrink-0">
         <button
@@ -530,7 +502,7 @@ export default function POSClient({ initialProducts }: Props) {
         </div>
 
         {/* Customer & Payment Form Area */}
-        <div className="border-t border-white/10 p-4 pb-safe space-y-4 bg-black/10 shrink-0">
+        <div className="border-t border-white/10 p-4 pb-safe space-y-4 bg-black/10 shrink-0 overflow-y-auto max-h-[70%]">
           <div>
             <label className="text-[10px] uppercase tracking-wider text-flora-cream/60 font-medium block mb-1.5">
               Customer Mode
@@ -699,11 +671,11 @@ export default function POSClient({ initialProducts }: Props) {
                 Payment Method
               </label>
               <div className="flex gap-1">
-                {(['Cash', 'Card', 'QR'] as const).map(method => (
+                {(['Cash', 'Bank', 'Card', 'QR'] as const).map(method => (
                   <button
                     key={method}
                     type="button"
-                    onClick={() => setPaymentMethod(method)}
+                    onClick={() => {setPaymentMethod(method);setCashInput('');setConfirmedPayment(false);}}
                     className={`flex-1 py-1 border text-[10px] rounded transition-all font-semibold uppercase tracking-wider
                       ${paymentMethod === method
                         ? 'bg-gold-500 border-gold-500 text-white'
@@ -752,10 +724,20 @@ export default function POSClient({ initialProducts }: Props) {
             </div>
           </div>
 
+          {paymentMethod === 'Cash' ? (
+            <section className="rounded border border-white/20 bg-white/5 p-3 space-y-2">
+              <label htmlFor="cash-received" className="text-xs font-semibold">Cash received (LKR)</label>
+              <input id="cash-received" type="text" inputMode="decimal" autoComplete="off" value={cashInput} onChange={e=>setCashInput(e.target.value)} placeholder="0.00" className="w-full rounded bg-white text-gray-900 text-lg px-3 py-2" />
+              <div className="flex flex-wrap gap-1">{[500,1000,2000,5000,10000].map(amount=><button key={amount} type="button" onClick={()=>setCashInput(String(amount))} className="border border-white/20 rounded px-2 py-1 text-xs">{amount.toLocaleString()}</button>)}<button type="button" onClick={()=>setCashInput(subtotal.toFixed(2))} className="border border-white/20 rounded px-2 py-1 text-xs">Exact</button></div>
+              <div className="flex justify-between items-center"><span className="text-xs">{cash.enough?'Change to return':'Amount due'}</span><strong className={`text-xl ${cash.enough?'text-green-300':'text-red-300'}`}>LKR {money(cash.enough?cash.change:cash.short)}</strong></div>
+              {cashInput && !cash.valid && <p className="text-xs text-red-300">Enter a valid amount (up to two decimal places).</p>}
+            </section>
+          ) : <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={confirmedPayment} onChange={e=>setConfirmedPayment(e.target.checked)}/> Confirm {paymentMethod === 'Bank' ? 'bank transfer' : paymentMethod.toLowerCase() + ' payment'} received (manual confirmation).</label>}
+
           {/* Checkout Submit Button */}
           <button
             onClick={handleCompleteSale}
-            disabled={completing || cart.length === 0}
+            disabled={completing || cart.length === 0 || (paymentMethod === 'Cash' ? !cash.enough : !confirmedPayment)}
             className="w-full bg-gold-500 hover:bg-gold-600 disabled:bg-gold-800 disabled:cursor-not-allowed text-white text-sm font-semibold py-3 rounded transition-colors uppercase tracking-widest shadow-lg flex items-center justify-center gap-2"
           >
             {completing ? (
@@ -816,16 +798,17 @@ export default function POSClient({ initialProducts }: Props) {
             <div className="overflow-y-auto pr-1 flex-1">
               {/* Receipt Header */}
               <div className="text-center pb-4 border-b border-dashed border-gray-300">
-                <h1 className="font-serif text-2xl text-flora-brown font-bold tracking-wide">Chrish Flora</h1>
-                <p className="text-[10px] text-gray-500 mt-0.5">Luxury Floral Boutique</p>
-                <p className="text-[10px] text-gray-400">Colombo, Sri Lanka</p>
+                {safeLogo(bill.logo) && <img alt="Store logo" src={safeLogo(bill.logo)} className="mx-auto h-16 max-w-full object-contain mb-2" />}
+                <h1 className="font-serif text-2xl text-flora-brown font-bold tracking-wide">{bill.name}</h1>
+                {[bill.tagline,bill.address,bill.phone,bill.email,bill.website].filter(Boolean).map((line,i)=><p key={i} className="text-[10px] text-gray-600 break-words">{line}</p>)}
+                <p className="font-semibold text-xs mt-2">{bill.title}</p>
               </div>
 
               {/* Order Meta Info */}
               <div className="py-3 text-[11px] space-y-1 text-gray-600 border-b border-dashed border-gray-300">
                 <div className="flex justify-between">
                   <span>Order ID:</span>
-                  <span className="font-mono font-semibold">{createdOrder.id.substring(0, 8).toUpperCase()}...</span>
+                  <span className="font-mono font-semibold">{orderLabel(createdOrder)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span>Date/Time:</span>
@@ -833,7 +816,7 @@ export default function POSClient({ initialProducts }: Props) {
                 </div>
                 <div className="flex justify-between">
                   <span>Cashier Name:</span>
-                  <span className="font-medium">{cashier?.name}</span>
+                  <span className="font-medium">{createdOrder.cashier_name || cashier?.name}</span>
                 </div>
                 <div className="flex justify-between">
                   <span>Fulfillment:</span>
@@ -843,11 +826,12 @@ export default function POSClient({ initialProducts }: Props) {
                   <span>Payment Method:</span>
                   <span className="font-semibold">{createdOrder.payment_method}</span>
                 </div>
-                {customerName && (
+                <div className="flex justify-between"><span>Order status:</span><span className="font-semibold text-green-700">{createdOrder.status}</span></div>
+                {bill.showCustomer && createdOrder.customer_name && (
                   <div className="border-t border-gray-100 pt-1.5 mt-1.5 text-[10px]">
                     <p className="font-semibold text-gray-700">Customer Details:</p>
-                    <p>{customerName} | {customerPhone}</p>
-                    <p className="text-gray-400">{customerEmail || 'Walk-in (No Email)'}</p>
+                    <p>{createdOrder.customer_name} | {createdOrder.customer_phone}</p>
+                    <p className="text-gray-400">{createdOrder.customer_email || 'Walk-in (No Email)'}</p>
                   </div>
                 )}
               </div>
@@ -909,17 +893,17 @@ export default function POSClient({ initialProducts }: Props) {
                 </div>
               </div>
 
+              {createdOrder.cash_received != null && <div className="py-2 border-t border-dashed text-xs space-y-1"><div className="flex justify-between"><span>Cash received</span><b>LKR {money(createdOrder.cash_received)}</b></div><div className="flex justify-between"><span>Change</span><b>LKR {money(createdOrder.change_amount)}</b></div></div>}
               {/* Footer Thank You */}
               <div className="text-center pt-4 border-t border-dashed border-gray-300 space-y-1">
-                <p className="font-serif text-sm italic text-flora-brown font-semibold">Thank you for shopping at Chrish Flora</p>
-                <p className="text-[9px] text-gray-400">Please retain this receipt for returns or exchanges.</p>
+                <p className="text-xs whitespace-pre-wrap break-words">{bill.footer}</p>
               </div>
             </div>
 
             {/* Print, WhatsApp Share, & New Sale Buttons */}
             <div className="mt-6 space-y-2 no-print shrink-0">
               <button
-                onClick={() => window.print()}
+                onClick={() => printOrderReceipt(createdOrder)}
                 className="w-full bg-flora-brown hover:bg-gold-950 text-white font-semibold py-2.5 rounded text-xs transition-colors flex items-center justify-center gap-2"
               >
                 <Printer size={14} />
@@ -929,7 +913,9 @@ export default function POSClient({ initialProducts }: Props) {
               <button
                 onClick={() => {
                   const message = generateReceiptMessage({
-                    orderId: createdOrder.id,
+                    orderId: orderLabel(createdOrder),
+                     cashReceived: createdOrder.cash_received,
+                     changeAmount: createdOrder.change_amount,
                     customerName: createdOrder.customer_name,
                     items: createdOrder.items.map((item: any) => ({
                       name: item.product.name,

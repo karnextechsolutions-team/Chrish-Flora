@@ -4,6 +4,7 @@ import { useState } from 'react';
 import dynamic from 'next/dynamic';
 import { createClient } from '@/lib/supabase/client';
 import type { StoreSettings } from '@/types';
+import ReceiptSettings from './ReceiptSettings';
 import { AlertCircle } from 'lucide-react';
 
 const AdminHQMap = dynamic(() => import('@/components/map/AdminHQMap'), { ssr: false });
@@ -42,6 +43,7 @@ export default function AdminSettingsClient({ initialSettings }: Props) {
     store_name: init.store_name || 'Chrish Flora',
     store_phone: init.store_phone || '',
     store_email: init.store_email || '',
+    receipt_config: initialSettings?.receipt_config || {},
     cash_on_delivery_enabled: init.cash_on_delivery_enabled !== false,
     online_payment_enabled: init.online_payment_enabled !== false,
     business_hours: init.business_hours || defaults.business_hours,
@@ -158,6 +160,8 @@ export default function AdminSettingsClient({ initialSettings }: Props) {
           </div>
         </div>
       </section>
+
+      <ReceiptSettings value={form.receipt_config} onChange={receipt_config=>setForm(p=>({...p,receipt_config}))} store={form} />
 
       {/* Payment Settings Section */}
       <section className="bg-white border border-gray-100 shadow-sm p-6">
