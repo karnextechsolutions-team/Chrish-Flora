@@ -16,6 +16,7 @@ export default async function ProductPage({ params }: Props) {
     .from('products')
     .select('*')
     .eq('slug', slug)
+    .eq('is_active', true)
     .single();
 
   if (!product) {

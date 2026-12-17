@@ -5,16 +5,28 @@ import Image from 'next/image';
 import { Search, ShoppingCart, Plus, Minus, Trash2, Printer, RefreshCw } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import type { Product, CartItem } from '@/types';
+import type { ReceiptSnapshot } from '@/lib/pos-receipt';
+import { makeLocalSale, type Cashier, type SalePayload } from '@/lib/pos-local';
+import { usePosLocal } from '@/lib/use-pos-local';
 import { cashCalculation, money, receiptDetails, safeLogo, orderLabel, printOrderReceipt } from '@/lib/pos-receipt';
 import { generateReceiptMessage, shareOnWhatsApp } from '@/lib/whatsapp';
 
 interface Props {
   initialProducts: Product[];
+  initialCashier: Cashier;
+  initialReceipt: ReceiptSnapshot;
 }
 
 
-export default function POSClient({ initialProducts }: Props) {
-  const [products, setProducts] = useState<Product[]>(initialProducts);
+export default function POSClient({ initialProducts, initialCashier, initialReceipt }: Props) {
+  const local = usePosLocal(initialProducts, initialCashier);
+  const products = local.products;
+  const [historyOpen,setHistoryOpen] = useState(false);
+  const [receiptSnapshot,setReceiptSnapshot] = useState(initialReceipt);
+  const pendingCount = local.sales.filter(s=>s.state!=='synced').length;
+  const attentionCount = local.sales.filter(s=>s.state==='attention').length;
+  // Load the logo into memory while connected so the offline receipt can print it.
+  useEffect(()=>{let alive=true;const logo=safeLogo(receiptDetails(initialReceipt).logo);if(logo.startsWith('/'))fetch(logo).then(r=>{if(!r.ok)throw Error('Logo unavailable');return r.blob();}).then(blob=>{const reader=new FileReader();reader.onload=()=>{if(alive&&typeof reader.result==='string'&&safeLogo(reader.result))setReceiptSnapshot({...initialReceipt,config:{...initialReceipt.config,logo:reader.result}});};reader.readAsDataURL(blob);}).catch(()=>{});return()=>{alive=false;};},[initialReceipt]);
   const [categories, setCategories] = useState<string[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -36,7 +48,6 @@ export default function POSClient({ initialProducts }: Props) {
   const [paymentMethod, setPaymentMethod] = useState<'Cash' | 'Card' | 'Bank' | 'QR'>('Cash');
   const [cashInput, setCashInput] = useState('');
   const [confirmedPayment, setConfirmedPayment] = useState(false);
-  const saleId = useRef<string | null>(null);
   const saleLock = useRef(false);
 
   // Checkout Success / Receipt State
@@ -46,7 +57,7 @@ export default function POSClient({ initialProducts }: Props) {
   const [toastMessage, setToastMessage] = useState('');
 
   // Cashier State
-  const [cashier, setCashier] = useState<{ id: string; name: string } | null>(null);
+  const cashier = initialCashier;
 
   // Mobile/Tablet state
   const [posTab, setPosTab] = useState<'products' | 'cart'>('products');
@@ -56,27 +67,13 @@ export default function POSClient({ initialProducts }: Props) {
 
   const supabase = createClient();
 
-  // Load Categories & Cashier info
+  // Categories follow the local stock projection, including queued sales.
   useEffect(() => {
-    const cats = Array.from(new Set(initialProducts.map(p => p.category).filter(Boolean))) as string[];
-    setCategories(['All', ...cats]);
-
-    const fetchCashier = async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (user) {
-        const { data: profile } = await supabase
-          .from('profiles')
-          .select('full_name')
-          .eq('id', user.id)
-          .single();
-        setCashier({
-          id: user.id,
-          name: profile?.full_name || user.email || 'Cashier'
-        });
-      }
-    };
-    fetchCashier();
-  }, [initialProducts, supabase]);
+    const cats = Array.from(new Set(products.map(p=>p.category).filter(Boolean))) as string[];
+    setCategories(['All',...cats]);
+    setSelectedCategory(prev=>prev==='All'||cats.includes(prev)?prev:'All');
+  },[local.sales, initialProducts, local.ready, local.busy]);
+  useEffect(()=>{if(!createdOrder?.id)return;const match=local.sales.find(s=>s.id===createdOrder.id);if(match?.state==='synced'&&createdOrder.sync_pending)setCreatedOrder(match.receipt);},[local.sales,createdOrder?.id,createdOrder?.sync_pending]);
 
   // Auto-focus New Sale button when receipt is shown
   useEffect(() => {
@@ -210,40 +207,28 @@ export default function POSClient({ initialProducts }: Props) {
       return;
     }
 
-    if (saleLock.current || showReceipt) return;
+    if (saleLock.current || showReceipt || !local.ready || local.busy) return;
+    if (!local.online && paymentMethod !== 'Cash') { alert('Cash only during an outage. Verify other payments while connected.'); return; }
     if (paymentMethod === 'Cash' && !cash.enough) { alert('Enter sufficient cash received.'); return; }
     if (paymentMethod !== 'Cash' && !confirmedPayment) { alert('Confirm the payment has been received.'); return; }
     saleLock.current = true;
     setCompleting(true);
 
     try {
-      const id = saleId.current || crypto.randomUUID();
-      saleId.current = id;
-      const { data: order, error: orderError } = await supabase.rpc('chrish_complete_pos_sale', {
-        p_order_id: id, p_customer_id: customerMode === 'walk-in' ? null : customerId,
-        p_name: customerName, p_email: customerEmail.trim() || `walkin-${customerPhone.trim()}@chrishflora.lk`,
-        p_phone: customerPhone, p_note: orderNote || null, p_method: paymentMethod,
-        p_cash: paymentMethod === 'Cash' ? cash.received : null, p_total: subtotal,
-        p_items: cart.map(item => ({product_id: item.product.id, quantity: item.quantity}))
-      });
-      if (orderError) throw orderError;
-      if (!order?.id || !Array.isArray(order.order_items)) throw Error('Sale response missing. Retry the same sale to recover it.');
-      const savedItems: CartItem[] = order.order_items.map((item: any) => ({
-        product: {...item.product, price: Number(item.unit_price)}, quantity: item.quantity, cartItemId: item.id
-      }));
-      const {data: refreshed} = await supabase.from('products').select('*').eq('is_active',true).order('name');
-      if (refreshed) setProducts(refreshed);
-      else setProducts(prev => prev.map(p => ({...p,quantity:Math.max(0,p.quantity-(savedItems.find(i=>i.product.id===p.id)?.quantity||0))})));
-
+      const id = crypto.randomUUID();
+      const payload:SalePayload = {
+        p_order_id:id,p_customer_id:customerMode==='walk-in'?null:customerId,
+        p_name:customerName.trim(),p_email:customerEmail.trim()||`walkin-${customerPhone.trim()}@chrishflora.lk`,p_phone:customerPhone.trim(),p_note:orderNote||null,p_method:paymentMethod,p_cash:paymentMethod==='Cash'?cash.received:null,p_total:subtotal,p_items:cart.map(i=>({product_id:i.product.id,quantity:i.quantity})),p_sold_at:new Date().toISOString()
+      };
+      const sale=makeLocalSale(payload,cart,cashier,receiptSnapshot);
+      const order=await local.save(sale); // IndexedDB commit BEFORE confirming/printing
       // Play sound chime
       playSuccessChime();
 
       // 5. Store order for the receipt modal
-      setCreatedOrder({
-        ...order,
-        items: savedItems
-      });
+      setCreatedOrder(order);
       setShowReceipt(true);
+      void local.sync();
     } catch (err: any) {
       alert(`Error completing checkout: ${err.message}`);
     } finally {
@@ -265,7 +250,6 @@ export default function POSClient({ initialProducts }: Props) {
     setPaymentMethod('Cash');
     setCashInput('');
     setConfirmedPayment(false);
-    saleId.current = null;
     setCreatedOrder(null);
     setShowReceipt(false);
   };
@@ -276,7 +260,16 @@ export default function POSClient({ initialProducts }: Props) {
   useEffect(() => {setConfirmedPayment(false);}, [subtotal, paymentMethod]);
 
   return (
-    <div className={`h-full flex flex-col md:flex-row overflow-hidden bg-gray-50 font-sans ${completing ? 'pointer-events-none' : ''}`} aria-busy={completing}>
+    <div className={`h-full min-h-0 flex flex-col overflow-hidden bg-gray-50 font-sans ${completing ? 'pointer-events-none' : ''}`} aria-busy={completing}>
+      <div className="shrink-0 border-b bg-white px-3 py-2 flex flex-wrap items-center gap-2 text-xs">
+        <span className={`font-semibold ${local.online?'text-emerald-700':'text-amber-700'}`}>{local.online?'Connected / checking':'Offline — local cash sales'}</span>
+        <span className="rounded bg-gray-100 px-2 py-1">Pending sync: {pendingCount}</span>
+        {attentionCount>0&&<span className="font-semibold text-red-700">Needs attention: {attentionCount}</span>}
+        <button type="button" onClick={()=>void local.sync(true)} disabled={!local.ready||local.busy} className="border rounded px-2 py-1 disabled:opacity-50">{local.busy?'Checking…':'Sync / retry'}</button>
+        <button type="button" onClick={()=>setHistoryOpen(v=>!v)} className="border rounded px-2 py-1">Local sales</button>
+        {local.notice&&<span role="status" className="text-gray-600 break-words">{local.notice}</span>}
+      </div>
+      {historyOpen&&<section className="shrink-0 max-h-[35%] overflow-y-auto border-b bg-white p-3 space-y-2 text-xs"><div className="flex justify-between"><strong>Sales saved on this browser</strong><button onClick={()=>setHistoryOpen(false)}>Close</button></div>{local.sales.length===0&&<p>No local sales.</p>}{[...local.sales].reverse().filter((s,i)=>s.state!=='synced'||i<50).map(s=><div key={s.id} className="border rounded p-2 flex flex-wrap items-center justify-between gap-2"><div className="min-w-0 break-all"><strong>{orderLabel(s.receipt)}</strong> · LKR {money(s.receipt.total)} · {s.state==='synced'?'Synced':s.state==='attention'?'Needs attention':'Pending sync'}<p>{new Date(s.payload.p_sold_at).toLocaleString()}</p>{s.error&&<p className="text-red-700">{s.error}</p>}</div><button className="border rounded px-2 py-1" onClick={()=>printOrderReceipt(s.receipt)}>Print</button></div>)}</section>}
       {/* Mobile Sticky Tab Bar */}
       <div className="md:hidden flex bg-white border-b border-gray-200 sticky top-0 z-20 shrink-0">
         <button
@@ -304,10 +297,11 @@ export default function POSClient({ initialProducts }: Props) {
         </button>
       </div>
 
+      <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
       {/* Left Panel - Product Catalog */}
-      <div className={`flex-col h-full min-w-0 md:w-[60%] lg:w-auto lg:flex-1 ${posTab === 'products' ? 'flex' : 'hidden md:flex'}`}>
+      <div className={`flex-col flex-1 min-h-0 h-full min-w-0 md:flex-none md:w-[60%] lg:w-auto lg:flex-1 ${posTab === 'products' ? 'flex' : 'hidden md:flex'}`}>
         {/* Filters Top Bar */}
-        <div className="p-4 bg-white border-b border-gray-200 space-y-3">
+        <div className="p-4 bg-white border-b border-gray-200 space-y-3 shrink-0">
           <div className="flex items-center gap-3">
             <div className="relative flex-1">
               <Search className="absolute left-3 top-2.5 text-gray-400" size={18} />
@@ -347,7 +341,7 @@ export default function POSClient({ initialProducts }: Props) {
         </div>
 
         {/* Product Grid Container */}
-        <div className="flex-1 overflow-y-auto p-4">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4">
           {filteredProducts.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-gray-400">
               <p className="text-lg font-serif">No products found</p>
@@ -421,9 +415,9 @@ export default function POSClient({ initialProducts }: Props) {
       </div>
 
       {/* Right Panel - Cart Sidebar */}
-      <div className={`bg-flora-brown text-flora-cream flex flex-col h-full shrink-0 border-l border-white/5 shadow-2xl transition-all duration-200 w-full md:w-[40%] lg:w-96 ${posTab === 'cart' ? 'flex' : 'hidden md:flex'}`}>
+      <div className={`bg-flora-brown text-flora-cream flex flex-col h-full min-h-0 shrink-0 border-l border-white/5 shadow-2xl transition-all duration-200 w-full md:w-[40%] lg:w-96 ${posTab === 'cart' ? 'flex' : 'hidden md:flex'}`}>
         {/* Cart Header */}
-        <div className="p-4 border-b border-white/10 flex items-center justify-between">
+        <div className="p-4 shrink-0 border-b border-white/10 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <ShoppingCart size={20} className="text-gold-400" />
             <h2 className="font-serif text-lg font-semibold tracking-wide">POS Cart</h2>
@@ -434,7 +428,7 @@ export default function POSClient({ initialProducts }: Props) {
         </div>
 
         {/* Scrollable Cart Items List */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-3">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-3">
           {cart.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-flora-cream/40 py-12">
               <ShoppingCart size={40} className="stroke-[1] mb-2" />
@@ -737,7 +731,7 @@ export default function POSClient({ initialProducts }: Props) {
           {/* Checkout Submit Button */}
           <button
             onClick={handleCompleteSale}
-            disabled={completing || cart.length === 0 || (paymentMethod === 'Cash' ? !cash.enough : !confirmedPayment)}
+            disabled={completing || !local.ready || local.busy || cart.length === 0 || (!local.online && paymentMethod !== 'Cash') || (paymentMethod === 'Cash' ? !cash.enough : !confirmedPayment)}
             className="w-full bg-gold-500 hover:bg-gold-600 disabled:bg-gold-800 disabled:cursor-not-allowed text-white text-sm font-semibold py-3 rounded transition-colors uppercase tracking-widest shadow-lg flex items-center justify-center gap-2"
           >
             {completing ? (
@@ -753,6 +747,8 @@ export default function POSClient({ initialProducts }: Props) {
             )}
           </button>
         </div>
+      </div>
+
       </div>
 
       {/* Receipt Modal Overlay */}
@@ -804,11 +800,12 @@ export default function POSClient({ initialProducts }: Props) {
                 <p className="font-semibold text-xs mt-2">{bill.title}</p>
               </div>
 
+              {createdOrder.sync_pending&&<p className="text-xs bg-amber-50 text-amber-900 p-2 rounded">Saved locally — pending sync. This is a temporary receipt; official ch-number is assigned by the database after sync.</p>}
               {/* Order Meta Info */}
               <div className="py-3 text-[11px] space-y-1 text-gray-600 border-b border-dashed border-gray-300">
                 <div className="flex justify-between">
                   <span>Order ID:</span>
-                  <span className="font-mono font-semibold">{orderLabel(createdOrder)}</span>
+                  <span className="font-mono font-semibold break-all text-right">{orderLabel(createdOrder)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span>Date/Time:</span>
@@ -903,7 +900,7 @@ export default function POSClient({ initialProducts }: Props) {
             {/* Print, WhatsApp Share, & New Sale Buttons */}
             <div className="mt-6 space-y-2 no-print shrink-0">
               <button
-                onClick={() => printOrderReceipt(createdOrder)}
+                onClick={() => printOrderReceipt(createdOrder)} disabled={createdOrder.sync_pending && local.online && local.busy}
                 className="w-full bg-flora-brown hover:bg-gold-950 text-white font-semibold py-2.5 rounded text-xs transition-colors flex items-center justify-center gap-2"
               >
                 <Printer size={14} />
@@ -912,6 +909,7 @@ export default function POSClient({ initialProducts }: Props) {
 
               <button
                 onClick={() => {
+                  if(createdOrder.sync_pending){alert('Wait for the official order number before sharing.');return;}
                   const message = generateReceiptMessage({
                     orderId: orderLabel(createdOrder),
                      cashReceived: createdOrder.cash_received,

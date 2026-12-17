@@ -26,6 +26,9 @@ export default function StaffClient({ initialStaff, currentUserId }: Props) {
   // Invite Form State
   const [inviteName, setInviteName] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
+  const [invitePassword, setInvitePassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [inviteRole, setInviteRole] = useState<'staff' | 'admin'>('staff');
   const [inviting, setInviting] = useState(false);
   const [inviteError, setInviteError] = useState('');
@@ -37,6 +40,8 @@ export default function StaffClient({ initialStaff, currentUserId }: Props) {
 
   const handleInviteStaff = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (inviting) return;
+    if (invitePassword.length < 8 || new TextEncoder().encode(invitePassword).length > 72 || invitePassword !== confirmPassword) { setInviteError('Use a password of at least 8 characters (max 72 bytes) and confirm it correctly.'); return; }
     setInviting(true);
     setInviteError('');
 
@@ -47,21 +52,22 @@ export default function StaffClient({ initialStaff, currentUserId }: Props) {
         body: JSON.stringify({
           email: inviteEmail,
           full_name: inviteName,
-          role: inviteRole
+          role: inviteRole,
+          password: invitePassword
         })
       });
 
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || 'Failed to invite staff member');
+        throw new Error(data.error || 'Failed to create staff account');
       }
 
       // Add to local state
       const newStaff: StaffMember = {
         id: data.user.id,
-        role: inviteRole,
-        full_name: inviteName,
-        email: inviteEmail,
+        role: data.user.role,
+        full_name: data.user.full_name,
+        email: data.user.email,
         phone: null,
         is_active: true,
         created_at: new Date().toISOString()
@@ -74,6 +80,9 @@ export default function StaffClient({ initialStaff, currentUserId }: Props) {
       setInviteName('');
       setInviteEmail('');
       setInviteRole('staff');
+      setInvitePassword('');
+      setConfirmPassword('');
+      setShowPassword(false);
     } catch (err: any) {
       setInviteError(err.message);
     } finally {
@@ -180,11 +189,11 @@ export default function StaffClient({ initialStaff, currentUserId }: Props) {
           </p>
         </div>
         <button
-          onClick={() => { setShowInviteModal(true); setInviteError(''); }}
+          onClick={() => { setInviteName(''); setInviteEmail(''); setInviteRole('staff'); setInvitePassword(''); setConfirmPassword(''); setShowPassword(false); setShowInviteModal(true); setInviteError(''); }}
           className="btn-gold flex items-center gap-2 px-4 py-2.5 text-sm"
         >
           <Plus size={16} />
-          Invite Staff Member
+          Create Staff Account
         </button>
       </div>
 
@@ -410,12 +419,12 @@ export default function StaffClient({ initialStaff, currentUserId }: Props) {
       {/* Invite Modal */}
       {showInviteModal && (
         <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-0 lg:p-4">
-          <div className="bg-white w-full h-full lg:h-auto lg:max-w-md lg:rounded-lg shadow-xl overflow-hidden border border-gray-100 animate-fadeIn flex flex-col">
+          <div className="bg-white w-full h-full lg:h-auto lg:max-h-[90vh] lg:max-w-md lg:rounded-lg shadow-xl overflow-hidden border border-gray-100 animate-fadeIn flex flex-col">
             {/* Modal Header */}
             <div className="bg-flora-brown px-6 py-4 flex items-center justify-between text-flora-cream shrink-0">
-              <h3 className="font-serif text-lg font-semibold tracking-wide">Invite Staff Member</h3>
+              <h3 className="font-serif text-lg font-semibold tracking-wide">Create Staff Account</h3>
               <button
-                onClick={() => setShowInviteModal(false)}
+                onClick={() => { setShowInviteModal(false); setInvitePassword(''); setConfirmPassword(''); setShowPassword(false); }} disabled={inviting}
                 className="text-flora-cream/60 hover:text-flora-cream transition-colors"
               >
                 <X size={20} />
@@ -459,6 +468,14 @@ export default function StaffClient({ initialStaff, currentUserId }: Props) {
               </div>
 
               <div>
+                <label htmlFor="staff-password" className="label">Password</label>
+                <input id="staff-password" type={showPassword ? 'text' : 'password'} required minLength={8} maxLength={72} autoComplete="new-password" value={invitePassword} onChange={e => setInvitePassword(e.target.value)} className="input" placeholder="At least 8 characters" />
+                <label htmlFor="staff-confirm-password" className="label mt-3">Confirm password</label>
+                <input id="staff-confirm-password" type={showPassword ? 'text' : 'password'} required minLength={8} maxLength={72} autoComplete="new-password" value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} className="input" />
+                <label className="flex items-center gap-2 text-xs text-gray-600 mt-2"><input type="checkbox" checked={showPassword} onChange={e => setShowPassword(e.target.checked)} /> Show passwords</label>
+                <p className="text-xs text-gray-500 mt-2">The account can sign in immediately. Share the password privately; it is not displayed again.</p>
+              </div>
+              <div>
                 <label className="label">
                   Assigned Role
                 </label>
@@ -467,7 +484,7 @@ export default function StaffClient({ initialStaff, currentUserId }: Props) {
                   onChange={e => setInviteRole(e.target.value as any)}
                   className="input"
                 >
-                  <option value="staff">Staff (POS & Orders Only)</option>
+                  <option value="staff">Staff (POS, Orders & Dashboard)</option>
                   <option value="admin">Administrator (Full Access)</option>
                 </select>
               </div>
@@ -475,7 +492,7 @@ export default function StaffClient({ initialStaff, currentUserId }: Props) {
               <div className="pt-4 flex justify-end gap-2 text-xs font-semibold">
                 <button
                   type="button"
-                  onClick={() => setShowInviteModal(false)}
+                  onClick={() => { setShowInviteModal(false); setInvitePassword(''); setConfirmPassword(''); setShowPassword(false); }} disabled={inviting}
                   className="px-5 py-3 border border-gray-300 hover:bg-gray-50 text-gray-600 rounded transition-colors h-11 flex items-center"
                 >
                   Cancel
@@ -485,7 +502,7 @@ export default function StaffClient({ initialStaff, currentUserId }: Props) {
                   disabled={inviting}
                   className="btn-gold px-6 py-3 h-11 flex items-center justify-center"
                 >
-                  {inviting ? 'Sending Invite...' : 'Send Invitation'}
+                  {inviting ? 'Creating Account...' : 'Create Account'}
                 </button>
               </div>
             </form>

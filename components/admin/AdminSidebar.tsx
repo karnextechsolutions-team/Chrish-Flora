@@ -11,7 +11,7 @@ import {
 const navItems = [
   { href: '/admin/dashboard', icon: LayoutDashboard, label: 'Dashboard', roles: ['admin', 'staff'] },
   { href: '/admin/orders',    icon: ShoppingBag,      label: 'Orders',    roles: ['admin', 'staff'] },
-  { href: '/admin/sales',     icon: Receipt,          label: 'Sales',     roles: ['admin', 'staff'] },
+  { href: '/admin/sales',     icon: Receipt,          label: 'Sales',     roles: ['admin'] },
   { href: '/admin/pos',       icon: Monitor,          label: 'POS',       roles: ['admin', 'staff'] },
   { href: '/admin/banners',   icon: ImageIcon,        label: 'Banners',   roles: ['admin'] },
   { href: '/admin/products',  icon: Package,          label: 'Products',  roles: ['admin'] },
@@ -24,10 +24,12 @@ const navItems = [
 
 interface Props {
   isOpen: boolean;
+  desktopHidden?: boolean;
+  fixedHeight?: boolean;
   onClose: () => void;
 }
 
-export default function AdminSidebar({ isOpen, onClose }: Props) {
+export default function AdminSidebar({ isOpen, onClose, desktopHidden, fixedHeight }: Props) {
   const pathname = usePathname();
   const [role, setRole] = useState<string | null>(null);
   const [todaySalesCount, setTodaySalesCount] = useState<number | null>(null);
@@ -84,7 +86,7 @@ export default function AdminSidebar({ isOpen, onClose }: Props) {
   return (
     <>
       {/* 1. Inline Sidebar (Desktop) */}
-      <aside className="hidden lg:flex flex-col w-[280px] bg-flora-brown text-flora-cream min-h-screen sticky top-0 shrink-0 border-r border-white/5 transition-all duration-200">
+      <aside className={`${desktopHidden ? 'hidden' : 'hidden lg:flex'} flex-col w-[280px] bg-flora-brown text-flora-cream ${fixedHeight ? 'h-full min-h-0 overflow-hidden' : 'min-h-screen sticky top-0'} shrink-0 border-r border-white/5`}>
         {/* Brand */}
         <div className="px-6 py-6 border-b border-white/10 flex items-center justify-start">
           <div>
@@ -96,7 +98,7 @@ export default function AdminSidebar({ isOpen, onClose }: Props) {
         </div>
 
         {/* Nav */}
-        <nav className="flex-1 py-6 px-3 space-y-1">
+        <nav className="flex-1 min-h-0 overflow-y-auto py-6 px-3 space-y-1">
           {filteredItems.map(item => {
             const active = pathname === item.href || pathname.startsWith(item.href + '/');
             return (

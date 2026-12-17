@@ -152,6 +152,10 @@ export default function CheckoutClient({ user, profile, settings }: Props) {
 
     try {
       const supabase = createClient();
+      // A saved cart must not order a product that has since been hidden on the website.
+      const ids = Array.from(new Set(state.items.map(item => item.product.id)));
+      const { data: available, error: catalogError } = await supabase.from('products').select('id').in('id', ids).eq('is_active', true);
+      if (catalogError || !available || available.length !== ids.length) throw new Error('Some products are no longer available on the website. Please update your cart.');
       const orderPayload = {
         user_id: user?.id || null,
         customer_name: formData.customer_name,

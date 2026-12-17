@@ -12,7 +12,7 @@ interface Props {
 }
 
 const EMPTY_FORM = {
-  name: '', slug: '', description: '', price: '', quantity: '', sku: '', category: '', is_active: true, images: [] as string[]
+  name: '', slug: '', description: '', price: '', quantity: '', sku: '', category: '', is_active: false, images: [] as string[]
 };
 
 export default function AdminProductsClient({ initialProducts, initialReviews }: Props) {
@@ -148,7 +148,8 @@ export default function AdminProductsClient({ initialProducts, initialReviews }:
   };
 
   const toggleActive = async (p: Product) => {
-    await supabase.from('products').update({ is_active: !p.is_active }).eq('id', p.id);
+    const { error } = await supabase.from('products').update({ is_active: !p.is_active }).eq('id', p.id);
+    if (error) { alert('Could not update website visibility: ' + error.message); return; }
     setProducts(prev => prev.map(x => x.id === p.id ? { ...x, is_active: !x.is_active } : x));
   };
 
@@ -210,7 +211,7 @@ export default function AdminProductsClient({ initialProducts, initialReviews }:
                   <th className="text-left px-6 py-3 text-xs tracking-widest uppercase text-gray-400">SKU</th>
                   <th className="text-right px-6 py-3 text-xs tracking-widest uppercase text-gray-400">Price</th>
                   <th className="text-center px-6 py-3 text-xs tracking-widest uppercase text-gray-400">Stock</th>
-                  <th className="text-center px-6 py-3 text-xs tracking-widest uppercase text-gray-400">Active</th>
+                  <th className="text-center px-6 py-3 text-xs tracking-widest uppercase text-gray-400">Website visible</th>
                   <th className="px-6 py-3" />
                 </tr>
               </thead>
@@ -242,6 +243,7 @@ export default function AdminProductsClient({ initialProducts, initialReviews }:
                     <td className="px-6 py-4 text-center">
                       <button
                         onClick={() => toggleActive(p)}
+                        role="switch" aria-checked={p.is_active} aria-label={`Show ${p.name} on website`} title={p.is_active ? 'Visible on website and POS' : 'POS only'}
                         className={`w-10 h-5 rounded-full transition-colors relative ${p.is_active ? 'bg-gold-600' : 'bg-gray-300'}`}
                       >
                         <span className={`absolute top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform ${p.is_active ? 'translate-x-5' : 'translate-x-0.5'}`} />
@@ -286,6 +288,7 @@ export default function AdminProductsClient({ initialProducts, initialReviews }:
                     <h3 className="font-serif font-semibold text-xs text-flora-brown line-clamp-1">{p.name}</h3>
                     <p className="text-[9px] text-gray-400 font-mono">{p.sku}</p>
                     <p className="text-[9px] text-gold-600 font-sans">{p.category}</p>
+                    <label className="flex items-center gap-1 text-[11px] text-gray-600 mt-1"><input type="checkbox" checked={p.is_active} onChange={() => void toggleActive(p)} /> Show on website</label>
                   </div>
 
                   <div className="flex items-center justify-between mt-1 pt-1.5 border-t border-gray-50 flex-wrap gap-1">
@@ -392,7 +395,7 @@ export default function AdminProductsClient({ initialProducts, initialReviews }:
                     <input type="checkbox" id="is_active" checked={form.is_active as any}
                       onChange={e => setForm(p => ({ ...p, is_active: e.target.checked as any }))} />
                     <label htmlFor="is_active" className="text-sm font-sans text-flora-brown">
-                      Active (visible on storefront)
+                      Show on website (POS always available)
                     </label>
                   </div>
                 </div>

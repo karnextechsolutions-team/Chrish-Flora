@@ -15,11 +15,11 @@ export async function POST(request: Request) {
 
     const { data: currentProfile } = await userSupabase
       .from('profiles')
-      .select('role')
+      .select('role, is_active')
       .eq('id', currentUser.id)
       .single();
 
-    if (!currentProfile || currentProfile.role !== 'admin') {
+    if (!currentProfile || currentProfile.role !== 'admin' || currentProfile.is_active !== true) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
@@ -37,6 +37,8 @@ export async function POST(request: Request) {
 
     // 4. Delete user using admin client
     const adminSupabase = createAdminClient();
+    const { data: target } = await adminSupabase.from('profiles').select('role').eq('id', userId).single();
+    if (!target || !['admin','staff'].includes(target.role)) return NextResponse.json({error:'Staff account not found'}, {status:404});
     const { error: deleteError } = await adminSupabase.auth.admin.deleteUser(userId);
 
     if (deleteError) {

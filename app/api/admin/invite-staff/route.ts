@@ -1,70 +1,34 @@
-// app/api/admin/invite-staff/route.ts
 import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 export async function POST(request: Request) {
   try {
-    // 1. Verify caller session is admin
-    const userSupabase = await createClient();
-    const { data: { user: currentUser } } = await userSupabase.auth.getUser();
-
-    if (!currentUser) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const client = await createClient();
+    const { data: { user }, error: authError } = await client.auth.getUser();
+    if (authError || !user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const { data: profile } = await client.from('profiles').select('role, is_active').eq('id', user.id).single();
+    if (profile?.role !== 'admin' || profile.is_active !== true) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    let body: any;
+    try { body = await request.json(); } catch { return NextResponse.json({ error: 'Invalid request' }, { status: 400 }); }
+    const name = typeof body?.full_name === 'string' ? body.full_name.trim() : '';
+    const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const password = body?.password;
+    const role = body?.role;
+    if (!name || name.length > 150 || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || (role !== 'staff' && role !== 'admin') || typeof password !== 'string' || password.length < 8 || password.length > 72 || new TextEncoder().encode(password).length > 72 || !password.trim()) {
+      return NextResponse.json({ error: 'Enter a valid name, email, role and password (8–72 bytes).' }, { status: 400 });
     }
-
-    const { data: currentProfile } = await userSupabase
-      .from('profiles')
-      .select('role')
-      .eq('id', currentUser.id)
-      .single();
-
-    if (!currentProfile || currentProfile.role !== 'admin') {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-    }
-
-    // 2. Parse request body
-    const { email, full_name, role } = await request.json();
-
-    if (!email || !full_name || !role) {
-      return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
-    }
-
-    if (role !== 'staff' && role !== 'admin') {
-      return NextResponse.json({ error: 'Invalid role' }, { status: 400 });
-    }
-
-    // 3. Invite user using admin client
-    const adminSupabase = createAdminClient();
-    const { data: inviteData, error: inviteError } = await adminSupabase.auth.admin.inviteUserByEmail(email, {
-      data: {
-        full_name: full_name
-      }
-    });
-
-    if (inviteError) {
-      return NextResponse.json({ error: inviteError.message }, { status: 400 });
-    }
-
-    if (!inviteData.user) {
-      return NextResponse.json({ error: 'Failed to create user' }, { status: 500 });
-    }
-
-    // 4. Update/upsert the profile record
-    const { error: profileError } = await adminSupabase
-      .from('profiles')
-      .upsert({
-        id: inviteData.user.id,
-        role: role,
-        full_name: full_name
-      });
-
+    const admin = createAdminClient();
+    const { data, error } = await admin.auth.admin.createUser({ email, password, email_confirm: true, user_metadata: { full_name: name } });
+    if (error || !data.user) return NextResponse.json({ error: error?.message || 'Could not create account' }, { status: 400 });
+    const id = data.user.id;
+    const { error: profileError } = await admin.from('profiles').upsert({ id, full_name: name, role, is_active: true });
     if (profileError) {
-      return NextResponse.json({ error: `User invited, but profile update failed: ${profileError.message}` }, { status: 500 });
+      const { error: rollbackError } = await admin.auth.admin.deleteUser(id);
+      return NextResponse.json({ error: rollbackError ? 'Profile creation failed. Account cleanup also failed; ask the administrator to check Authentication users.' : 'Profile creation failed. New account was removed. Please retry.' }, { status: 500 });
     }
-
-    return NextResponse.json({ success: true, user: inviteData.user });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message || 'Internal Server Error' }, { status: 500 });
+    return NextResponse.json({ success: true, user: { id, email, full_name: name, role } });
+  } catch {
+    return NextResponse.json({ error: 'Account creation failed. Check server configuration.' }, { status: 500 });
   }
 }

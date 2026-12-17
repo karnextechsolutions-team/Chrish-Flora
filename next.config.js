@@ -22,12 +22,7 @@ const withPWA = require('next-pwa')({
     },
     {
       urlPattern: /^https:\/\/.*\.supabase\.co\/.*/i,
-      handler: 'NetworkFirst',
-      options: {
-        cacheName: 'supabase-api',
-        expiration: { maxEntries: 50, maxAgeSeconds: 60 },
-        networkTimeoutSeconds: 10,
-      },
+      handler: 'NetworkOnly',
     },
     {
       urlPattern: /\.(?:jpg|jpeg|gif|png|svg|ico|webp)$/i,

@@ -1,6 +1,7 @@
 // app/admin/staff/page.tsx
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { redirect } from 'next/navigation';
 import StaffClient from '@/components/admin/StaffClient'; // import client component
 
 export default async function StaffPage() {
@@ -8,6 +9,10 @@ export default async function StaffPage() {
 
   // Get current logged-in user to prevent self-actions
   const { data: { user } } = await supabase.auth.getUser();
+
+  if (!user) redirect('/auth/login');
+  const { data: caller } = await supabase.from('profiles').select('role,is_active').eq('id', user.id).single();
+  if (caller?.role !== 'admin' || caller.is_active !== true) redirect('/admin/pos');
 
   // Fetch profiles that belong to staff or admins
   const { data: staffProfiles } = await supabase
