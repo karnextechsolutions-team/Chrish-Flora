@@ -1,4 +1,5 @@
 // app/admin/sales/page.tsx
+import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
 import SalesClient from '@/components/admin/SalesClient';
 
@@ -6,6 +7,11 @@ export const dynamic = 'force-dynamic';
 
 export default async function SalesPage() {
   const supabase = await createClient();
+  const {data:{user}}=await supabase.auth.getUser();
+  if(!user)redirect('/auth/login');
+  const {data:profile}=await supabase.from('profiles').select('role,is_active').eq('id',user.id).single();
+  if(!profile?.is_active||!['admin','staff'].includes(profile.role))redirect('/storefront');
+  const readOnly=profile.role==='staff';
 
   const { data: orders } = await supabase
     .from('orders')
@@ -17,5 +23,5 @@ export default async function SalesPage() {
     .select('*')
     .single();
 
-  return <SalesClient initialOrders={orders || []} storeSettings={settings} />;
+  return <SalesClient readOnly={readOnly} initialOrders={orders || []} storeSettings={settings} />;
 }

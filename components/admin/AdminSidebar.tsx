@@ -11,10 +11,10 @@ import {
 const navItems = [
   { href: '/admin/dashboard', icon: LayoutDashboard, label: 'Dashboard', roles: ['admin', 'staff'] },
   { href: '/admin/orders',    icon: ShoppingBag,      label: 'Orders',    roles: ['admin', 'staff'] },
-  { href: '/admin/sales',     icon: Receipt,          label: 'Sales',     roles: ['admin'] },
+  { href: '/admin/sales',     icon: Receipt,          label: 'Sales',     roles: ['admin', 'staff'] },
   { href: '/admin/pos',       icon: Monitor,          label: 'POS',       roles: ['admin', 'staff'] },
   { href: '/admin/banners',   icon: ImageIcon,        label: 'Banners',   roles: ['admin'] },
-  { href: '/admin/products',  icon: Package,          label: 'Products',  roles: ['admin'] },
+  { href: '/admin/products',  icon: Package,          label: 'Products',  roles: ['admin', 'staff'] },
   { href: '/admin/addons',    icon: Sparkles,         label: 'Add-ons',   roles: ['admin'] },
   { href: '/admin/reports',   icon: BarChart2,        label: 'Reports',   roles: ['admin'] },
   { href: '/admin/staff',     icon: Users,            label: 'Staff',     roles: ['admin'] },

@@ -484,7 +484,7 @@ export default function StaffClient({ initialStaff, currentUserId }: Props) {
                   onChange={e => setInviteRole(e.target.value as any)}
                   className="input"
                 >
-                  <option value="staff">Staff (POS, Orders & Dashboard)</option>
+                  <option value="staff">Staff (POS, Orders, Dashboard, Products & Sales view)</option>
                   <option value="admin">Administrator (Full Access)</option>
                 </select>
               </div>

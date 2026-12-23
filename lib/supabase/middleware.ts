@@ -61,7 +61,8 @@ export async function updateSession(request: NextRequest) {
             const allowed = 
               pathname.startsWith('/admin/pos') || 
               pathname.startsWith('/admin/orders') || 
-              pathname.startsWith('/admin/dashboard');
+              pathname.startsWith('/admin/dashboard') ||
+              pathname === '/admin/products' || pathname === '/admin/sales';
             
             if (!allowed) {
               const url = request.nextUrl.clone();

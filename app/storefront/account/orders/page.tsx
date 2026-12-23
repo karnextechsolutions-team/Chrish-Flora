@@ -1,3 +1,4 @@
+import { orderLabel } from '@/lib/pos-receipt';
 import Link from 'next/link';
 import Image from 'next/image';
 import { Calendar, Package, ChevronRight } from 'lucide-react';
@@ -129,7 +130,7 @@ export default async function OrderHistoryPage({ searchParams }: PageProps) {
                 {/* Top Row: ID & Status */}
                 <div className="flex items-center justify-between border-b border-gray-50 pb-3">
                   <span className="font-mono text-xs font-bold text-[#C9962A]">
-                    #{order.id.slice(0, 8).toUpperCase()}
+                    #{orderLabel(order)}
                   </span>
                   <span className={`text-[9px] uppercase font-sans font-bold tracking-widest px-2.5 py-0.5 rounded-full border ${statusStyles[order.status] || 'bg-gray-100 text-gray-700 border-gray-200'}`}>
                     {order.status}
@@ -198,7 +199,7 @@ export default async function OrderHistoryPage({ searchParams }: PageProps) {
                       </span>
                     </div>
                     <Link
-                      href={`/storefront/account/orders/${order.id}`}
+                      href={`/storefront/account/orders/${orderLabel(order)}`}
                       className="text-xs font-sans font-bold text-[#C9962A] hover:underline flex items-center gap-0.5"
                     >
                       Details <ChevronRight size={14} />

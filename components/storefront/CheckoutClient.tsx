@@ -105,6 +105,7 @@ export default function CheckoutClient({ user, profile, settings }: Props) {
   );
   const [showPayHere, setShowPayHere] = useState(false);
   const [createdOrderId, setCreatedOrderId] = useState<string | null>(null);
+  const [createdOrderNumber,setCreatedOrderNumber]=useState('');
 
   // *** FIXED handlePinDrop: distance calculated synchronously, address fetched async ***
   const handlePinDrop = async (lat: number, lng: number) => {
@@ -218,6 +219,7 @@ export default function CheckoutClient({ user, profile, settings }: Props) {
 
       if (paymentMethod === 'PayHere') {
         setCreatedOrderId(order.id);
+        setCreatedOrderNumber(order.order_number);
         setShowPayHere(true);
         setSubmitting(false);
       } else {
@@ -226,7 +228,7 @@ export default function CheckoutClient({ user, profile, settings }: Props) {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            orderId:           order.id,
+            orderId:           order.order_number,
             customerName:      formData.customer_name,
             customerPhone:     formData.customer_phone,
             totalAmount:       total,
@@ -241,7 +243,7 @@ export default function CheckoutClient({ user, profile, settings }: Props) {
 
         // Clear cart and redirect customer to success page
         dispatch({ type: 'CLEAR_CART' });
-        router.push(`/storefront/order-confirmation?orderId=${order.id}`);
+        router.push(`/storefront/order-confirmation?orderId=${order.order_number}`);
       }
     } catch (err: any) {
       setError(err.message || 'Something went wrong. Please try again.');
@@ -820,11 +822,11 @@ export default function CheckoutClient({ user, profile, settings }: Props) {
 
                 {showPayHere && createdOrderId && (
                   <PayHereButton
-                    orderId={createdOrderId} amount={total}
+                    orderId={createdOrderId} orderNumber={createdOrderNumber} amount={total}
                     customerName={formData.customer_name}
                     customerEmail={formData.customer_email}
                     customerPhone={formData.customer_phone}
-                    onSuccess={() => { dispatch({ type: 'CLEAR_CART' }); router.push(`/storefront/order-confirmation?orderId=${createdOrderId}&paid=true`); }}
+                    onSuccess={() => { dispatch({ type: 'CLEAR_CART' }); router.push(`/storefront/order-confirmation?orderId=${createdOrderNumber}&paid=true`); }}
                     onError={(err) => { setError(`Payment failed: ${err}. Order saved.`); setShowPayHere(false); }}
                   />
                 )}
@@ -951,11 +953,11 @@ export default function CheckoutClient({ user, profile, settings }: Props) {
                   </button>
                 ) : showPayHere && createdOrderId ? (
                   <PayHereButton
-                    orderId={createdOrderId} amount={total}
+                    orderId={createdOrderId} orderNumber={createdOrderNumber} amount={total}
                     customerName={formData.customer_name}
                     customerEmail={formData.customer_email}
                     customerPhone={formData.customer_phone}
-                    onSuccess={() => { dispatch({ type: 'CLEAR_CART' }); router.push(`/storefront/order-confirmation?orderId=${createdOrderId}&paid=true`); }}
+                    onSuccess={() => { dispatch({ type: 'CLEAR_CART' }); router.push(`/storefront/order-confirmation?orderId=${createdOrderNumber}&paid=true`); }}
                     onError={(err) => { setError(`Payment failed: ${err}`); setShowPayHere(false); }}
                   />
                 ) : (
@@ -1004,11 +1006,11 @@ export default function CheckoutClient({ user, profile, settings }: Props) {
           {currentStep === 3 && (
             showPayHere && createdOrderId ? (
               <PayHereButton
-                orderId={createdOrderId} amount={total}
+                orderId={createdOrderId} orderNumber={createdOrderNumber} amount={total}
                 customerName={formData.customer_name}
                 customerEmail={formData.customer_email}
                 customerPhone={formData.customer_phone}
-                onSuccess={() => { dispatch({ type: 'CLEAR_CART' }); router.push(`/storefront/order-confirmation?orderId=${createdOrderId}&paid=true`); }}
+                onSuccess={() => { dispatch({ type: 'CLEAR_CART' }); router.push(`/storefront/order-confirmation?orderId=${createdOrderNumber}&paid=true`); }}
                 onError={(err) => { setError(`Payment failed: ${err}`); setShowPayHere(false); }}
               />
             ) : (

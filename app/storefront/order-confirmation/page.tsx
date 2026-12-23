@@ -1,3 +1,5 @@
+import {createClient} from '@/lib/supabase/server';
+import {publicOrderNumber} from '@/lib/pos-receipt';
 import Link from 'next/link';
 import { CheckCircle, Clock, Package } from 'lucide-react';
 
@@ -9,7 +11,12 @@ export default async function OrderConfirmationPage({
   const resolvedParams = await searchParams;
   const isPaid = resolvedParams.paid === 'true';
   const isCancelled = resolvedParams.cancelled === 'true';
-  const orderId = resolvedParams.orderId;
+  let orderId=publicOrderNumber(resolvedParams.orderId);
+  if(!orderId&&resolvedParams.orderId&&/^[a-f0-9-]{36}$/i.test(resolvedParams.orderId)){
+    const supabase=await createClient();
+    const {data}=await supabase.from('orders').select('order_number').eq('id',resolvedParams.orderId).maybeSingle();
+    orderId=publicOrderNumber(data?.order_number);
+  }
 
   return (
     <div className="bg-pattern-organic min-h-screen flex items-center justify-center py-20 px-6 relative overflow-hidden">
@@ -77,7 +84,7 @@ export default async function OrderConfirmationPage({
               <div className="inline-flex items-center gap-2 text-sm font-sans text-gold-700
                 bg-gold-50 border border-gold-200 px-5 py-2.5 rounded-full mb-8">
                 <Package size={15} />
-                Order ID: <span className="font-bold">{orderId.slice(0, 8).toUpperCase()}</span>
+                Order ID: <span className="font-bold">{orderId}</span>
               </div>
             )}
 

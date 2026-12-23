@@ -416,3 +416,27 @@ html {
 .animate-slide-up {
   animation: slideUp 0.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
+
+/* POS responds to actual workspace width (including a visible sidebar).
+   Small tablet/phone: switch tabs. Wide tablet/desktop: both panes. */
+.pos-workspace { container: pos-workspace / inline-size; }
+.pos-catalog { container: pos-catalog / inline-size; }
+.pos-cart-panel { container: pos-cart / inline-size; }
+.pos-catalog, .pos-cart-panel { display: none; }
+.pos-catalog.pos-tab-current, .pos-cart-panel.pos-tab-current { display: flex; }
+.pos-payment-fields { grid-template-columns: minmax(0, 1fr); }
+@container pos-workspace (min-width: 900px) {
+  .pos-mode-tabs { display: none; }
+  .pos-panels { flex-direction: row; }
+  .pos-catalog, .pos-cart-panel { display: flex; }
+  .pos-cart-panel { width: clamp(350px, 40%, 420px); }
+}
+@container pos-catalog (min-width: 650px) {
+  .pos-product-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container pos-catalog (min-width: 900px) {
+  .pos-product-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container pos-cart (min-width: 460px) {
+  .pos-payment-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

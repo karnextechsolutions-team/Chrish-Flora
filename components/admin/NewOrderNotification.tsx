@@ -1,4 +1,5 @@
 'use client';
+import { orderLabel } from '@/lib/pos-receipt';
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
@@ -98,7 +99,7 @@ export default function NewOrderNotification() {
             <div className="min-w-0">
               <p className="font-serif text-sm font-bold text-flora-brown">New Order Received!</p>
               <p className="font-mono text-[10px] text-gold-600 font-semibold uppercase mt-0.5">
-                #{order.id.slice(0, 8).toUpperCase()}
+                #{orderLabel(order)}
               </p>
             </div>
           </div>

@@ -11,6 +11,8 @@ export async function POST() {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
+    const {data:profile}=await userSupabase.from('profiles').select('role').eq('id',user.id).single();
+    if(profile?.role!=='customer')return NextResponse.json({error:'Only customer accounts may self-delete'},{status:403});
     const adminSupabase = createAdminClient();
 
     // Delete user from auth (profiles has ON DELETE CASCADE constraint, so it will delete the profile automatically)

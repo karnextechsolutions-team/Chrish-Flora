@@ -89,7 +89,7 @@ export async function POST(req: NextRequest) {
         console.log('[payhere-notify] Calling sendAdminSMS for PayHere order...');
         // Await so Netlify function doesn't exit before the HTTP request completes
         await sendAdminSMS({
-          orderId:           orderForSMS.id,
+          orderId:           orderForSMS.order_number,
           customerName:      orderForSMS.customer_name,
           customerPhone:     orderForSMS.customer_phone,
           totalAmount:       orderForSMS.total,

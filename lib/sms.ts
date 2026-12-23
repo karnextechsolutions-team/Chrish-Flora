@@ -1,3 +1,4 @@
+import {publicOrderNumber} from './pos-receipt';
 /**
  * Notify.lk SMS Notification System
  * https://app.notify.lk/api/v1/send
@@ -16,7 +17,7 @@ interface OrderSMSData {
 }
 
 function formatSMSMessage(data: OrderSMSData): string {
-  const shortId = data.orderId.slice(0, 8).toUpperCase();
+  const shortId = publicOrderNumber(data.orderId)||'Pending';
 
   const schedule = data.deliveryDate
     ? `${data.fulfillmentMethod === 'Delivery'
@@ -77,7 +78,7 @@ export async function sendAdminSMS(
     const result = await response.json().catch(() => ({}));
 
     if (response.ok && result.status === 'success') {
-      console.log(`✅ SMS sent for order #${data.orderId.slice(0, 8).toUpperCase()}`);
+      console.log(`✅ SMS sent for order #${publicOrderNumber(data.orderId)||'Pending'}`);
     } else {
       console.warn('⚠️ SMS failed:', result);
     }

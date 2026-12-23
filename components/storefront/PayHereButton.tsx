@@ -5,6 +5,7 @@ import { Loader2, CreditCard } from 'lucide-react';
 
 interface Props {
   orderId: string;
+  orderNumber?: string;
   amount: number;
   customerName: string;
   customerEmail: string;
@@ -15,7 +16,7 @@ interface Props {
 }
 
 export default function PayHereButton({
-  orderId, amount, customerName, customerEmail,
+  orderId, orderNumber, amount, customerName, customerEmail,
   customerPhone, onSuccess, onError, className,
 }: Props) {
   const [loading, setLoading] = useState(false);
@@ -50,8 +51,8 @@ export default function PayHereButton({
 
       const fields: Record<string, string> = {
         merchant_id: merchantId,
-        return_url: `${siteUrl}/storefront/order-confirmation?orderId=${orderId}&paid=true`,
-        cancel_url: `${siteUrl}/storefront/checkout?cancelled=true&orderId=${orderId}`,
+        return_url: `${siteUrl}/storefront/order-confirmation?orderId=${orderNumber||orderId}&paid=true`,
+        cancel_url: `${siteUrl}/storefront/checkout?cancelled=true&orderId=${orderNumber||''}`,
         notify_url: `${siteUrl}/api/payhere/notify`,
         order_id: orderId,
         items: 'Chrish Flora - Floral Arrangement',

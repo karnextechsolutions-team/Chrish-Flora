@@ -1,3 +1,4 @@
+import { orderLabel } from '@/lib/pos-receipt';
 // app/storefront/account/orders/[id]/page.tsx
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
@@ -66,7 +67,7 @@ export default async function OrderDetailPage({
         )
       )
     `)
-    .eq('id', id)
+    .eq(/^CH-\d+$/i.test(id)?'order_number':'id',/^CH-\d+$/i.test(id)?id.toUpperCase():id)
     .eq('user_id', user.id)
     .single();
 
@@ -83,7 +84,7 @@ export default async function OrderDetailPage({
 
   // WhatsApp message
   const waMessage = encodeURIComponent(
-    `Hi Chrish Flora! I need help with my order #${order.id.slice(0,8).toUpperCase()}`
+    `Hi Chrish Flora! I need help with my order #${orderLabel(order)}`
   );
 
   // Default store phone from seed data
@@ -110,7 +111,7 @@ export default async function OrderDetailPage({
               Order
             </p>
             <h1 className="font-serif text-3xl text-flora-brown">
-              #{order.id.slice(0,8).toUpperCase()}
+              #{orderLabel(order)}
             </h1>
             <p className="font-sans text-sm text-flora-brown/50 mt-1">
               Placed on {new Date(order.created_at).toLocaleDateString('en-LK', {

@@ -1,3 +1,4 @@
+import {publicOrderNumber} from './pos-receipt';
 /**
  * Format phone numbers for WhatsApp API compatibility.
  * Removes spaces, dashes, brackets, plus signs, and prepends Sri Lankan country code if needed.
@@ -24,6 +25,7 @@ export const formatPhoneForWhatsApp = (phone: string): string => {
  */
 export const generateReceiptMessage = (receiptData: {
   orderId: string;
+  invoiceNo?: string;
   cashReceived?: number | null;
   changeAmount?: number | null;
   customerName: string;
@@ -62,8 +64,8 @@ _Luxury Floral Boutique, Colombo_
 📋 *RECEIPT*
 ━━━━━━━━━━━━━━━
 
-*Order ID:* ${/^ch-\d+$/.test(receiptData.orderId) ? receiptData.orderId : receiptData.orderId.slice(0, 8).toUpperCase()}
-*Date:* ${receiptData.dateTime}
+*Order ID:* ${publicOrderNumber(receiptData.orderId)||'Pending sync'}
+${receiptData.invoiceNo&&/^CHI-\d+$/.test(receiptData.invoiceNo)?`*Invoice No:* ${receiptData.invoiceNo}\n`:''}*Date:* ${receiptData.dateTime}
 *Cashier:* ${receiptData.cashierName}
 
 👤 *Customer:* ${receiptData.customerName}

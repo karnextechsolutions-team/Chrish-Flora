@@ -2,20 +2,22 @@
 // components/admin/AdminProductsClient.tsx
 import { useState, useRef } from 'react';
 import Image from 'next/image';
-import { Plus, Pencil, Trash2, X, UploadCloud, Check, XCircle } from 'lucide-react';
+import { Plus, Pencil, Trash2, X, UploadCloud, Check, XCircle, Search } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import type { Product, ProductReview } from '@/types';
 
 interface Props { 
   initialProducts: Product[];
   initialReviews: any[];
+  readOnly?: boolean;
 }
 
 const EMPTY_FORM = {
   name: '', slug: '', description: '', price: '', quantity: '', sku: '', category: '', is_active: false, images: [] as string[]
 };
 
-export default function AdminProductsClient({ initialProducts, initialReviews }: Props) {
+export default function AdminProductsClient({ initialProducts, initialReviews, readOnly=false }: Props) {
+  const [search,setSearch]=useState('');
   const [activeTab, setActiveTab] = useState<'products' | 'reviews'>('products');
   const [products, setProducts] = useState<Product[]>(initialProducts);
   const [reviews, setReviews] = useState<any[]>(initialReviews);
@@ -30,9 +32,11 @@ export default function AdminProductsClient({ initialProducts, initialReviews }:
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const supabase = createClient();
+  const filteredProducts=products.filter(p=>[p.name,p.sku,p.category].some(v=>(v||'').toLowerCase().includes(search.trim().toLowerCase())));
 
-  const openCreate = () => { setEditing(null); setForm(EMPTY_FORM); setShowForm(true); setError(''); };
+  const openCreate = () => { if(readOnly)return; setEditing(null); setForm(EMPTY_FORM); setShowForm(true); setError(''); };
   const openEdit = (p: Product) => {
+    if(readOnly)return;
     setEditing(p);
     setForm({
       name: p.name, slug: p.slug, description: p.description || '',
@@ -48,6 +52,7 @@ export default function AdminProductsClient({ initialProducts, initialReviews }:
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if(readOnly)return;
     const files = e.target.files;
     if (!files || files.length === 0) return;
     
@@ -105,6 +110,7 @@ export default function AdminProductsClient({ initialProducts, initialReviews }:
   };
 
   const handleSave = async () => {
+    if(readOnly)return;
     setSaving(true);
     setError('');
     
@@ -142,12 +148,15 @@ export default function AdminProductsClient({ initialProducts, initialReviews }:
   };
 
   const handleDelete = async (id: string) => {
+    if(readOnly)return;
     if (!confirm('Delete this product?')) return;
-    await supabase.from('products').delete().eq('id', id);
+    const {error}=await supabase.from('products').delete().eq('id', id);
+    if(error){alert('Could not delete product: '+error.message);return;}
     setProducts(prev => prev.filter(p => p.id !== id));
   };
 
   const toggleActive = async (p: Product) => {
+    if(readOnly)return;
     const { error } = await supabase.from('products').update({ is_active: !p.is_active }).eq('id', p.id);
     if (error) { alert('Could not update website visibility: ' + error.message); return; }
     setProducts(prev => prev.map(x => x.id === p.id ? { ...x, is_active: !x.is_active } : x));
@@ -155,6 +164,7 @@ export default function AdminProductsClient({ initialProducts, initialReviews }:
 
   // Review Handlers
   const handleApproveReview = async (id: string) => {
+    if(readOnly)return;
     const { error } = await supabase.from('product_reviews').update({ is_approved: true }).eq('id', id);
     if (!error) {
       setReviews(prev => prev.map(r => r.id === id ? { ...r, is_approved: true } : r));
@@ -162,6 +172,7 @@ export default function AdminProductsClient({ initialProducts, initialReviews }:
   };
 
   const handleDeleteReview = async (id: string) => {
+    if(readOnly)return;
     if (!confirm('Delete this review?')) return;
     const { error } = await supabase.from('product_reviews').delete().eq('id', id);
     if (!error) {
@@ -173,7 +184,7 @@ export default function AdminProductsClient({ initialProducts, initialReviews }:
     <div>
       <div className="flex items-center justify-between mb-6">
         <h1 className="font-serif text-3xl text-flora-brown">Management</h1>
-        {activeTab === 'products' && (
+        {!readOnly && activeTab === 'products' && (
           <button onClick={openCreate} className="btn-gold flex items-center gap-2">
             <Plus size={16} /> Add Product
           </button>
@@ -202,6 +213,7 @@ export default function AdminProductsClient({ initialProducts, initialReviews }:
 
       {activeTab === 'products' && (
         <>
+          <div className="relative max-w-xl mb-4"><Search size={18} className="absolute top-3 left-3 text-gray-400"/><input aria-label="Search products" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search by product name, SKU or category…" className="w-full border bg-white rounded pl-10 pr-3 py-2.5 text-sm"/><p className="text-xs text-gray-500 mt-2">{filteredProducts.length} products{readOnly?' · View only':''}</p></div>
           {/* Desktop Table */}
           <div className="hidden lg:block bg-white border border-gray-100 shadow-sm overflow-hidden">
             <table className="w-full text-sm font-sans">
@@ -216,7 +228,7 @@ export default function AdminProductsClient({ initialProducts, initialReviews }:
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-50">
-                {products.map(p => (
+                {filteredProducts.map(p => (
                   <tr key={p.id} className="hover:bg-gray-50 transition-colors">
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-3">
@@ -242,6 +254,7 @@ export default function AdminProductsClient({ initialProducts, initialReviews }:
                     </td>
                     <td className="px-6 py-4 text-center">
                       <button
+                        disabled={readOnly}
                         onClick={() => toggleActive(p)}
                         role="switch" aria-checked={p.is_active} aria-label={`Show ${p.name} on website`} title={p.is_active ? 'Visible on website and POS' : 'POS only'}
                         className={`w-10 h-5 rounded-full transition-colors relative ${p.is_active ? 'bg-gold-600' : 'bg-gray-300'}`}
@@ -251,23 +264,25 @@ export default function AdminProductsClient({ initialProducts, initialReviews }:
                     </td>
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-2 justify-end">
+                        {!readOnly && <>
                         <button onClick={() => openEdit(p)} className="p-1.5 text-gray-400 hover:text-gold-600 transition-colors">
                           <Pencil size={16} />
                         </button>
                         <button onClick={() => handleDelete(p.id)} className="p-1.5 text-gray-400 hover:text-red-600 transition-colors">
                           <Trash2 size={16} />
-                        </button>
+                        </button></>}
                       </div>
                     </td>
                   </tr>
                 ))}
+              {filteredProducts.length===0&&<tr><td colSpan={6} className="py-10 text-center text-gray-400">No products found.</td></tr>}
               </tbody>
             </table>
           </div>
 
           {/* Mobile Card Grid (2 Columns) */}
           <div className="lg:hidden grid grid-cols-2 gap-3">
-            {products.map(p => (
+            {filteredProducts.map(p => (
               <div key={p.id} className="bg-white border border-gray-200 shadow-sm flex flex-col overflow-hidden relative">
                 {/* Image top */}
                 <div className="relative aspect-square w-full bg-olive-100 shrink-0">
@@ -288,24 +303,25 @@ export default function AdminProductsClient({ initialProducts, initialReviews }:
                     <h3 className="font-serif font-semibold text-xs text-flora-brown line-clamp-1">{p.name}</h3>
                     <p className="text-[9px] text-gray-400 font-mono">{p.sku}</p>
                     <p className="text-[9px] text-gold-600 font-sans">{p.category}</p>
-                    <label className="flex items-center gap-1 text-[11px] text-gray-600 mt-1"><input type="checkbox" checked={p.is_active} onChange={() => void toggleActive(p)} /> Show on website</label>
+                    <label className="flex items-center gap-1 text-[11px] text-gray-600 mt-1"><input type="checkbox" checked={p.is_active} disabled={readOnly} onChange={() => void toggleActive(p)} /> Show on website</label>
                   </div>
 
                   <div className="flex items-center justify-between mt-1 pt-1.5 border-t border-gray-50 flex-wrap gap-1">
                     <p className="font-serif text-[11px] font-bold text-gold-700">LKR {p.price.toLocaleString()}</p>
                     <div className="flex items-center gap-0.5">
+                      {!readOnly && <>
                       <button onClick={() => openEdit(p)} className="p-1 text-gray-400 hover:text-gold-600 transition-colors" aria-label="Edit product">
                         <Pencil size={14} />
                       </button>
                       <button onClick={() => handleDelete(p.id)} className="p-1 text-gray-400 hover:text-red-600 transition-colors" aria-label="Delete product">
                         <Trash2 size={14} />
-                      </button>
+                      </button></>}
                     </div>
                   </div>
                 </div>
               </div>
             ))}
-            {products.length === 0 && (
+            {filteredProducts.length === 0 && (
               <p className="col-span-2 text-center py-10 text-gray-400 font-sans text-xs">No products found.</p>
             )}
           </div>
@@ -333,6 +349,7 @@ export default function AdminProductsClient({ initialProducts, initialReviews }:
                   <p className="text-sm text-gray-700">{review.comment}</p>
                 </div>
                 <div className="flex items-center gap-2 flex-shrink-0">
+                  {!readOnly && <>
                   {!review.is_approved && (
                     <button onClick={() => handleApproveReview(review.id)} className="btn-gold py-1.5 px-3 text-xs flex items-center gap-1">
                       <Check size={14} /> Approve
@@ -340,7 +357,7 @@ export default function AdminProductsClient({ initialProducts, initialReviews }:
                   )}
                   <button onClick={() => handleDeleteReview(review.id)} className="btn-outline border-red-200 text-red-600 hover:bg-red-50 py-1.5 px-3 text-xs flex items-center gap-1">
                     <Trash2 size={14} /> Delete
-                  </button>
+                  </button></>}
                 </div>
               </div>
             ))
@@ -349,7 +366,7 @@ export default function AdminProductsClient({ initialProducts, initialReviews }:
       )}
 
       {/* Product Form Modal */}
-      {showForm && (
+      {!readOnly && showForm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-0 lg:p-4">
           <div className="absolute inset-0 bg-black/50" onClick={() => setShowForm(false)} />
           <div className="relative bg-white w-full h-full lg:h-auto lg:max-w-2xl lg:max-h-[90vh] shadow-2xl p-6 flex flex-col overflow-hidden">

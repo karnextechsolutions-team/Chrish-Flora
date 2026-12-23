@@ -29,6 +29,7 @@ export interface Product {
 
 export interface Order {
   order_number?: string;
+  invoice_number?: string;
   cash_received?: number | null;
   change_amount?: number | null;
   cashier_name?: string | null;

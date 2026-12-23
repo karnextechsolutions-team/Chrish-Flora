@@ -8,20 +8,21 @@ import {
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import type { Order, OrderStatus } from '@/types';
-import { orderLabel, printOrderReceipt } from '@/lib/pos-receipt';
+import { orderLabel, invoiceLabel, printOrderReceipt } from '@/lib/pos-receipt';
 import OrderStatusBadge from './OrderStatusBadge';
 import { formatPhoneForWhatsApp, generateReceiptMessage, shareOnWhatsApp } from '@/lib/whatsapp';
 
 interface Props {
   initialOrders: Order[];
   storeSettings?: any;
+  readOnly?:boolean;
 }
 
 const ORDER_STATUSES: OrderStatus[] = [
   'Pending', 'Confirmed', 'Processing', 'Out for Delivery', 'Delivered', 'Completed', 'Cancelled'
 ];
 
-export default function SalesClient({ initialOrders, storeSettings }: Props) {
+export default function SalesClient({ initialOrders, storeSettings, readOnly=false }: Props) {
   const [orders, setOrders] = useState<Order[]>(initialOrders);
   const [selected, setSelected] = useState<Order | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -124,7 +125,7 @@ export default function SalesClient({ initialOrders, storeSettings }: Props) {
     // 1. Text Search
     const searchLower = searchQuery.toLowerCase();
     const matchesSearch = 
-      o.id.toLowerCase().includes(searchLower) || orderLabel(o).toLowerCase().includes(searchLower) ||
+      invoiceLabel(o).toLowerCase().includes(searchLower) || orderLabel(o).toLowerCase().includes(searchLower) ||
       o.customer_name.toLowerCase().includes(searchLower) ||
       o.customer_phone.toLowerCase().includes(searchLower) ||
       (o.customer_email && o.customer_email.toLowerCase().includes(searchLower));
@@ -171,7 +172,9 @@ export default function SalesClient({ initialOrders, storeSettings }: Props) {
 
   // Status updates
   const handleStatusChange = async (orderId: string, status: OrderStatus) => {
-    await supabase.from('orders').update({ status, updated_at: new Date().toISOString() }).eq('id', orderId);
+    if(readOnly)return;
+    const {data,error}=await supabase.from('orders').update({ status, updated_at: new Date().toISOString() }).eq('id', orderId).select('id').maybeSingle();
+    if(error||!data){alert('Could not update order status.');return;}
     setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status } : o));
     if (selected?.id === orderId) setSelected(prev => prev ? { ...prev, status } : null);
   };
@@ -248,7 +251,7 @@ export default function SalesClient({ initialOrders, storeSettings }: Props) {
   // --- Export CSV Helper ---
   const handleExportCSV = () => {
     const headers = [
-      'Order ID', 'Date', 'Time', 'Customer Name',
+      'Order ID', 'Invoice No', 'Date', 'Time', 'Customer Name',
       'Customer Phone', 'Customer Email',
       'Fulfillment', 'Delivery Address',
       'Distance (km)', 'Items Count',
@@ -259,7 +262,7 @@ export default function SalesClient({ initialOrders, storeSettings }: Props) {
     ];
     
     const rows = filteredOrders.map(o => [
-      orderLabel(o),
+      orderLabel(o),invoiceLabel(o),
       new Date(o.created_at).toLocaleDateString('en-LK'),
       new Date(o.created_at).toLocaleTimeString('en-LK'),
       o.customer_name,
@@ -378,7 +381,7 @@ export default function SalesClient({ initialOrders, storeSettings }: Props) {
             <Search className="absolute left-3.5 top-3 text-gold-600" size={16} />
             <input
               type="text"
-              placeholder="Search by Order ID, Customer name, phone..."
+              placeholder="Search by Order ID, Invoice No, customer or phone..."
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
               className="w-full pl-10 pr-4 py-2 bg-gray-50 border-0 rounded-xl focus:outline-none focus:ring-1 focus:ring-gold text-sm text-gray-800 h-10 placeholder-gray-400"
@@ -641,7 +644,7 @@ export default function SalesClient({ initialOrders, storeSettings }: Props) {
                   {/* Order ID */}
                   <td className="px-4 py-4">
                     <p className="font-mono text-xs font-semibold text-gray-800">
-                      #{orderLabel(order)}
+                      #{orderLabel(order)}<span className="block text-[10px] text-gray-500">{invoiceLabel(order)}</span>
                     </p>
                     <div className="mt-1">
                       {isPosSale ? (
@@ -785,7 +788,7 @@ export default function SalesClient({ initialOrders, storeSettings }: Props) {
                       <button
                         onClick={() => {
                           const msg = generateReceiptMessage({
-                            orderId: orderLabel(order),
+                            orderId: orderLabel(order), invoiceNo:invoiceLabel(order),
                              cashReceived: order.cash_received,
                              changeAmount: order.change_amount,
                             customerName: order.customer_name,
@@ -861,7 +864,7 @@ export default function SalesClient({ initialOrders, storeSettings }: Props) {
               {/* Top Row: ID & Status Badge */}
               <div className="flex justify-between items-center">
                 <span className="font-mono text-xs font-semibold text-gray-800">
-                  #{orderLabel(order)}
+                  #{orderLabel(order)}<span className="block text-[10px] text-gray-500">{invoiceLabel(order)}</span>
                 </span>
                 <div className="flex items-center gap-2">
                   {isPosSale ? (
@@ -960,7 +963,7 @@ export default function SalesClient({ initialOrders, storeSettings }: Props) {
               <div>
                 <p className="text-[10px] text-white/50 font-sans uppercase font-bold tracking-widest">Order Details</p>
                 <div className="flex items-center gap-2 mt-1">
-                  <h2 className="font-serif text-xl">#{selected.id.slice(0, 16).toUpperCase()}...</h2>
+                  <h2 className="font-serif text-xl">#{orderLabel(selected)}</h2>
                   {selected.cashier_id ? (
                     <span className="text-[9px] font-bold bg-emerald-500 text-white px-2 py-0.5 rounded uppercase">POS Sale</span>
                   ) : (
@@ -981,7 +984,9 @@ export default function SalesClient({ initialOrders, storeSettings }: Props) {
                   <h4 className="font-sans text-[10px] font-bold uppercase tracking-wider text-gold-700">Order Metadata</h4>
                   <div className="flex justify-between border-b border-gray-50 pb-1.5">
                     <span className="text-gray-400">Order ID:</span>
-                    <span className="font-mono text-gray-800 font-semibold">{selected.id.toUpperCase()}</span>
+                    <span className="font-mono text-gray-800 font-semibold">{orderLabel(selected)}</span>
+                  </div>
+                  <div className="flex justify-between border-b border-gray-50 pb-1.5"><span className="text-gray-400">Invoice No:</span><span className="font-mono text-gray-800 font-semibold">{invoiceLabel(selected)}</span>
                   </div>
                   <div className="flex justify-between border-b border-gray-50 pb-1.5">
                     <span className="text-gray-400">Date & Time:</span>
@@ -1048,7 +1053,7 @@ export default function SalesClient({ initialOrders, storeSettings }: Props) {
                     <button
                       onClick={() => {
                         const msg = generateReceiptMessage({
-                          orderId: orderLabel(selected),
+                          orderId: orderLabel(selected), invoiceNo:invoiceLabel(selected),
                              cashReceived: selected.cash_received,
                              changeAmount: selected.change_amount,
                           customerName: selected.customer_name,
@@ -1241,7 +1246,7 @@ export default function SalesClient({ initialOrders, storeSettings }: Props) {
                 type="button"
                 onClick={() => {
                   const msg = generateReceiptMessage({
-                    orderId: orderLabel(selected),
+                    orderId: orderLabel(selected), invoiceNo:invoiceLabel(selected),
                              cashReceived: selected.cash_received,
                              changeAmount: selected.change_amount,
                     customerName: selected.customer_name,
@@ -1279,6 +1284,7 @@ export default function SalesClient({ initialOrders, storeSettings }: Props) {
 
               {/* Status Selector Drop */}
               <select
+                disabled={readOnly}
                 value={selected.status}
                 onChange={e => handleStatusChange(selected.id, e.target.value as OrderStatus)}
                 className="flex-1 border border-gray-250 px-4 py-3 rounded-xl text-xs font-sans font-semibold bg-gold hover:bg-gold-dark text-white focus:outline-none focus:ring-1 focus:ring-gold h-12 cursor-pointer transition-colors"

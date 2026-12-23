@@ -1,4 +1,5 @@
 'use client';
+import { orderLabel } from '@/lib/pos-receipt';
 // components/admin/ReportsClient.tsx
 import { useState, useEffect, Fragment } from 'react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
@@ -276,7 +277,7 @@ export default function ReportsClient() {
       const cashierName = cashierProfile ? cashierProfile.full_name : order.cashier_id ? 'Unknown' : 'Storefront Guest';
       
       return [
-        order.id,
+        orderLabel(order),
         new Date(order.created_at).toLocaleDateString(),
         order.customer_name,
         order.customer_phone,

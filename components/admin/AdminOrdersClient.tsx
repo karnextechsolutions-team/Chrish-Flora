@@ -1,5 +1,5 @@
 'use client';
-import { orderLabel } from '@/lib/pos-receipt';
+import { orderLabel, invoiceLabel, safeDisplayError } from '@/lib/pos-receipt';
 // components/admin/AdminOrdersClient.tsx
 import { useState, useEffect } from 'react';
 import Image from 'next/image';
@@ -13,9 +13,9 @@ const ORDER_STATUSES: OrderStatus[] = [
   'Pending', 'Confirmed', 'Processing', 'Out for Delivery', 'Delivered', 'Completed', 'Cancelled'
 ];
 
-interface Props { initialOrders: Order[] }
+interface Props { initialOrders: Order[]; staff?:boolean }
 
-export default function AdminOrdersClient({ initialOrders }: Props) {
+export default function AdminOrdersClient({ initialOrders, staff=false }: Props) {
   const [orders, setOrders] = useState<Order[]>(initialOrders);
   const [selected, setSelected] = useState<Order | null>(null);
   const [filter, setFilter] = useState<OrderStatus | 'All'>('All');
@@ -48,8 +48,12 @@ export default function AdminOrdersClient({ initialOrders }: Props) {
     return () => { supabase.removeChannel(channel); };
   }, []);
 
+  const lockedSale=(order:Order)=>staff&&(!!order.cashier_id||['Completed','Delivered','Cancelled'].includes(order.status));
   const handleStatusChange = async (orderId: string, status: OrderStatus) => {
-    await supabase.from('orders').update({ status }).eq('id', orderId);
+    const order=orders.find(o=>o.id===orderId);
+    if(staff&&(!order||lockedSale(order)||status==='Cancelled'))return;
+    const {data,error}=await supabase.from('orders').update({ status }).eq('id', orderId).select('id').maybeSingle();
+    if(error||!data){alert(safeDisplayError(error?.message||'Order update was not permitted.'));return;}
     setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status } : o));
     if (selected?.id === orderId) setSelected(prev => prev ? { ...prev, status } : null);
   };
@@ -96,7 +100,7 @@ export default function AdminOrdersClient({ initialOrders }: Props) {
                 onClick={() => setSelected(order)}
               >
                 <td className="px-6 py-4">
-                  <p className="text-xs text-gray-400">{orderLabel(order)}</p>
+                  <p className="text-xs text-gray-400">{orderLabel(order)}</p><p className="text-xs text-gray-400">{invoiceLabel(order)}</p>
                   <p className="text-xs text-gray-400">{new Date(order.created_at).toLocaleDateString('en-LK')}</p>
                 </td>
                 <td className="px-6 py-4">
@@ -121,10 +125,11 @@ export default function AdminOrdersClient({ initialOrders }: Props) {
                   <div className="flex items-center gap-2">
                     <select
                       value={order.status}
+                      disabled={lockedSale(order)}
                       onChange={e => handleStatusChange(order.id, e.target.value as OrderStatus)}
                       className="text-xs border border-gray-200 px-2 py-1.5 bg-white focus:outline-none focus:border-gold-500"
                     >
-                      {ORDER_STATUSES.map(s => <option key={s}>{s}</option>)}
+                      {ORDER_STATUSES.map(s => <option key={s} disabled={staff&&s==='Cancelled'}>{s}</option>)}
                     </select>
                     {order.customer_phone && order.customer_phone !== 'N/A' && (
                       <button
@@ -171,7 +176,7 @@ export default function AdminOrdersClient({ initialOrders }: Props) {
                 <h3 className="font-sans text-sm font-semibold text-flora-brown">{order.customer_name}</h3>
                 <p className="text-xs text-gray-400 font-sans">{new Date(order.created_at).toLocaleDateString('en-LK')}</p>
               </div>
-              <span className="text-xs text-gray-400 font-mono">#{orderLabel(order)}</span>
+              <span className="text-xs text-gray-400 font-mono">#{orderLabel(order)} · {invoiceLabel(order)}</span>
             </div>
 
             {/* Middle: Status badge + fulfillment method */}
@@ -209,10 +214,11 @@ export default function AdminOrdersClient({ initialOrders }: Props) {
                 )}
                 <select
                   value={order.status}
+                      disabled={lockedSale(order)}
                   onChange={e => handleStatusChange(order.id, e.target.value as OrderStatus)}
                   className="text-xs border border-gray-200 px-2 py-1 bg-white focus:outline-none focus:border-gold-500 h-10 rounded"
                 >
-                  {ORDER_STATUSES.map(s => <option key={s}>{s}</option>)}
+                  {ORDER_STATUSES.map(s => <option key={s} disabled={staff&&s==='Cancelled'}>{s}</option>)}
                 </select>
               </div>
             </div>
@@ -233,7 +239,8 @@ export default function AdminOrdersClient({ initialOrders }: Props) {
             <div className="bg-flora-brown text-flora-cream px-6 py-4 flex justify-between items-center shrink-0">
               <div>
                 <p className="font-sans text-xs text-flora-cream/50">Order ID</p>
-                <p className="font-serif text-xl">{selected.id.slice(0, 16)}...</p>
+                <p className="font-serif text-xl">{orderLabel(selected)}</p>
+                <p className="font-mono text-xs">Invoice No: {invoiceLabel(selected)}</p>
               </div>
               <button onClick={() => setSelected(null)} className="text-flora-cream/70 hover:text-flora-cream">
                 <X size={20} />
@@ -421,10 +428,11 @@ export default function AdminOrdersClient({ initialOrders }: Props) {
             <div className="bg-white p-4 lg:p-6 border-t border-gray-100 flex gap-3 shrink-0 pb-safe">
               <select
                 value={selected.status}
+                disabled={lockedSale(selected)}
                 onChange={e => handleStatusChange(selected.id, e.target.value as OrderStatus)}
                 className="flex-1 border border-gray-200 px-4 py-3 text-sm font-sans bg-white focus:outline-none focus:border-gold-500 h-12"
               >
-                {ORDER_STATUSES.map(s => <option key={s}>{s}</option>)}
+                {ORDER_STATUSES.map(s => <option key={s} disabled={staff&&s==='Cancelled'}>{s}</option>)}
               </select>
               <button
                 onClick={() => setSelected(null)}

@@ -19,7 +19,7 @@ export default function ProductsClient({ products }: ProductsClientProps) {
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('list'); // Default list view
   const [showFilters, setShowFilters] = useState(true);
 
-  const categories = ['Everything', 'Bouquets', 'Arrangements', 'Wreaths', 'Gift Sets', 'Baskets', 'Collections'];
+  const categories = ['Everything', ...Array.from(new Set(products.map(p=>p.category).filter((c):c is string=>!!c)))];
 
   // Filter products
   const filteredProducts = products.filter(product => {
@@ -62,7 +62,7 @@ export default function ProductsClient({ products }: ProductsClientProps) {
         </span>
         <input
           type="text"
-          placeholder="Search collections..."
+          placeholder="Search products by name, SKU or category…" aria-label="Search products"
           value={searchQuery}
           onChange={e => setSearchQuery(e.target.value)}
           className="w-full bg-gray-100 rounded-2xl pl-11 pr-4 py-3.5 text-sm text-brown placeholder-brown/40 border border-transparent focus:outline-none focus:ring-2 focus:ring-gold/30 focus:bg-white transition-all"

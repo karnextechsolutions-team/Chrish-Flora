@@ -1,3 +1,4 @@
+import { orderLabel } from '@/lib/pos-receipt';
 import Link from 'next/link';
 import Image from 'next/image';
 import { ShoppingBag, CreditCard, Calendar, ArrowRight, User, Settings } from 'lucide-react';
@@ -183,7 +184,7 @@ export default async function AccountOverviewPage() {
                   {/* Left: ID & Date */}
                   <div className="space-y-1 shrink-0">
                     <span className="font-mono text-xs font-bold text-[#C9962A]">
-                      #{order.id.slice(0, 8).toUpperCase()}
+                      #{orderLabel(order)}
                     </span>
                     <p className="text-xs text-[#5C4A00]/40 font-sans">{orderDate}</p>
                   </div>
@@ -235,7 +236,7 @@ export default async function AccountOverviewPage() {
                       </span>
                     </div>
                     <Link
-                      href={`/storefront/account/orders/${order.id}`}
+                      href={`/storefront/account/orders/${orderLabel(order)}`}
                       className="text-[10px] font-sans font-bold text-[#C9962A] hover:underline"
                     >
                       View Details →

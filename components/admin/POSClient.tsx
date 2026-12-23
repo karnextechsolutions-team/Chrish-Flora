@@ -8,7 +8,8 @@ import type { Product, CartItem } from '@/types';
 import type { ReceiptSnapshot } from '@/lib/pos-receipt';
 import { makeLocalSale, type Cashier, type SalePayload } from '@/lib/pos-local';
 import { usePosLocal } from '@/lib/use-pos-local';
-import { cashCalculation, money, receiptDetails, safeLogo, orderLabel, printOrderReceipt } from '@/lib/pos-receipt';
+import { cashCalculation, money, receiptDetails, safeLogo, orderLabel, invoiceLabel, safeDisplayError, printOrderReceipt } from '@/lib/pos-receipt';
+import { phoneKey, displayPhone, type CustomerContact } from '@/lib/customer-directory';
 import { generateReceiptMessage, shareOnWhatsApp } from '@/lib/whatsapp';
 
 interface Props {
@@ -35,12 +36,11 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
   const [cart, setCart] = useState<CartItem[]>([]);
   
   // Customer details and Mode Toggles
-  const [customerMode, setCustomerMode] = useState<'walk-in' | 'existing'>('walk-in');
+  const [customerMode, setCustomerMode] = useState<'walk-in' | 'existing' | 'guest'>('walk-in');
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerName, setCustomerName] = useState('');
-  const [customerEmail, setCustomerEmail] = useState('');
-  const [showEmailField, setShowEmailField] = useState(false);
-  const [customerId, setCustomerId] = useState<string | null>(null);
+  const lookupVersion = useRef(0);
+  const [customerSpent,setCustomerSpent]=useState<number|null>(null);
   const [customerOrderCount, setCustomerOrderCount] = useState<number | null>(null);
   const [searchingCustomer, setSearchingCustomer] = useState(false);
   const [searchFeedback, setSearchFeedback] = useState('');
@@ -66,6 +66,8 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
   const newSaleBtnRef = useRef<HTMLButtonElement>(null);
 
   const supabase = createClient();
+  const resetCustomer = (mode: typeof customerMode) => { lookupVersion.current++;setCustomerMode(mode);setCustomerPhone('');setCustomerName('');setCustomerOrderCount(null);setCustomerSpent(null);setSearchFeedback('');setSearchingCustomer(false); };
+  const changePhone = (value:string) => { lookupVersion.current++; setCustomerPhone(value);if(customerMode==='existing'){setCustomerName('');setCustomerOrderCount(null);setCustomerSpent(null);setSearchFeedback('');setSearchingCustomer(false);} };
 
   // Categories follow the local stock projection, including queued sales.
   useEffect(() => {
@@ -153,48 +155,31 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
   };
 
   const handleCustomerPhoneSearch = async () => {
-    if (!customerPhone.trim()) return;
-    setSearchingCustomer(true);
-    setSearchFeedback('');
-    setCustomerOrderCount(null);
-    
+    const key=phoneKey(customerPhone);
+    if(!key){setSearchFeedback('Enter a valid mobile number.');return;}
+    const request=++lookupVersion.current;
+    setSearchingCustomer(true);setSearchFeedback('');setCustomerOrderCount(null);setCustomerSpent(null);setCustomerName('');
+    const cached=local.sales.filter(s=>phoneKey(s.payload.p_phone)===key);
     try {
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('id, full_name, email')
-        .eq('phone', customerPhone.trim())
-        .maybeSingle();
-
-      if (error) throw error;
-
-      if (data) {
-        setCustomerName(data.full_name || '');
-        setCustomerEmail(data.email || '');
-        setCustomerId(data.id);
-        setSearchFeedback('Customer found!');
-
-        // Fetch order history count
-        const { count, error: countError } = await supabase
-          .from('orders')
-          .select('id', { count: 'exact', head: true })
-          .eq('user_id', data.id);
-
-        if (!countError && count !== null) {
-          setCustomerOrderCount(count);
-        } else {
-          setCustomerOrderCount(0);
-        }
-      } else {
-        setSearchFeedback('No customer found. Try another number or enter manually.');
-        setCustomerId(null);
-        setCustomerName('');
-        setCustomerEmail('');
-      }
-    } catch (err: any) {
-      setSearchFeedback('Search failed. Enter details manually.');
-    } finally {
-      setSearchingCustomer(false);
-    }
+      if(!navigator.onLine)throw Error('Offline');
+      const {data,error}=await supabase.rpc('chrish_customer_directory',{p_phone:customerPhone}).abortSignal(AbortSignal.timeout(6000));
+      if(error)throw error;
+      if(request!==lookupVersion.current)return;
+      const contact=(data as CustomerContact[]|null)?.find(c=>c.key===key);
+      if(contact){
+        // The phone is the POS contact identity. Only use the returned number
+        // if it matches the searched number after normalization.
+        setCustomerName(contact.name||'');
+        setCustomerPhone(displayPhone(phoneKey(contact.phone)===key?contact.phone:customerPhone));
+        setCustomerOrderCount(Number(contact.order_count));setCustomerSpent(Number(contact.spent));setSearchFeedback('Customer found.');
+      }else if(cached.length){
+        const latest=cached[cached.length-1];setCustomerName(latest.payload.p_name);setCustomerPhone(displayPhone(latest.payload.p_phone));setSearchFeedback('Found in local sales; server history not yet available.');
+      }else setSearchFeedback('No customer found. Enter name below to save a new customer.');
+    }catch{
+      if(request!==lookupVersion.current)return;
+      if(cached.length){const latest=cached[cached.length-1];setCustomerName(latest.payload.p_name);setCustomerPhone(displayPhone(latest.payload.p_phone));setSearchFeedback('Found on this device. Full history available after reconnecting.');}
+      else setSearchFeedback('Customer lookup unavailable. Enter details manually or choose Guest.');
+    }finally{if(request===lookupVersion.current)setSearchingCustomer(false);}
   };
 
   const handleCompleteSale = async () => {
@@ -202,8 +187,9 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
       alert('Your cart is empty.');
       return;
     }
-    if (!customerName.trim() || !customerPhone.trim()) {
-      alert('Please fill in Customer Name and Phone.');
+    if (searchingCustomer) return;
+    if (customerMode !== 'guest' && (!customerName.trim() || !phoneKey(customerPhone))) {
+      alert('Enter a customer name and valid mobile number, or select Guest.');
       return;
     }
 
@@ -217,8 +203,8 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
     try {
       const id = crypto.randomUUID();
       const payload:SalePayload = {
-        p_order_id:id,p_customer_id:customerMode==='walk-in'?null:customerId,
-        p_name:customerName.trim(),p_email:customerEmail.trim()||`walkin-${customerPhone.trim()}@chrishflora.lk`,p_phone:customerPhone.trim(),p_note:orderNote||null,p_method:paymentMethod,p_cash:paymentMethod==='Cash'?cash.received:null,p_total:subtotal,p_items:cart.map(i=>({product_id:i.product.id,quantity:i.quantity})),p_sold_at:new Date().toISOString()
+        p_order_id:id,p_customer_id:null,
+        p_name:customerMode==='guest'?'Guest':customerName.trim(),p_email:'',p_phone:customerMode==='guest'?'':displayPhone(customerPhone.trim()),p_note:orderNote||null,p_method:paymentMethod,p_cash:paymentMethod==='Cash'?cash.received:null,p_total:subtotal,p_items:cart.map(i=>({product_id:i.product.id,quantity:i.quantity})),p_sold_at:new Date().toISOString()
       };
       const sale=makeLocalSale(payload,cart,cashier,receiptSnapshot);
       const order=await local.save(sale); // IndexedDB commit BEFORE confirming/printing
@@ -230,7 +216,7 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
       setShowReceipt(true);
       void local.sync();
     } catch (err: any) {
-      alert(`Error completing checkout: ${err.message}`);
+      alert(`Error completing checkout: ${safeDisplayError(String(err.message))}`);
     } finally {
       saleLock.current = false;
       setCompleting(false);
@@ -239,13 +225,7 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
 
   const handleNewSale = () => {
     setCart([]);
-    setCustomerPhone('');
-    setCustomerName('');
-    setCustomerEmail('');
-    setShowEmailField(false);
-    setCustomerId(null);
-    setCustomerOrderCount(null);
-    setSearchFeedback('');
+    resetCustomer('walk-in');
     setOrderNote('');
     setPaymentMethod('Cash');
     setCashInput('');
@@ -260,18 +240,20 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
   useEffect(() => {setConfirmedPayment(false);}, [subtotal, paymentMethod]);
 
   return (
-    <div className={`h-full min-h-0 flex flex-col overflow-hidden bg-gray-50 font-sans ${completing ? 'pointer-events-none' : ''}`} aria-busy={completing}>
+    <div className={`pos-workspace h-full min-h-0 flex flex-col overflow-hidden bg-gray-50 font-sans ${completing ? 'pointer-events-none' : ''}`} aria-busy={completing}>
       <div className="shrink-0 border-b bg-white px-3 py-2 flex flex-wrap items-center gap-2 text-xs">
         <span className={`font-semibold ${local.online?'text-emerald-700':'text-amber-700'}`}>{local.online?'Connected / checking':'Offline — local cash sales'}</span>
         <span className="rounded bg-gray-100 px-2 py-1">Pending sync: {pendingCount}</span>
+        <span className="rounded bg-gray-100 px-2 py-1">Offline invoices ready: {local.invoiceCount}</span>
+        {!local.online&&local.invoiceCount===0&&<span className="text-amber-700">Invoice No will be assigned after sync.</span>}
         {attentionCount>0&&<span className="font-semibold text-red-700">Needs attention: {attentionCount}</span>}
         <button type="button" onClick={()=>void local.sync(true)} disabled={!local.ready||local.busy} className="border rounded px-2 py-1 disabled:opacity-50">{local.busy?'Checking…':'Sync / retry'}</button>
         <button type="button" onClick={()=>setHistoryOpen(v=>!v)} className="border rounded px-2 py-1">Local sales</button>
-        {local.notice&&<span role="status" className="text-gray-600 break-words">{local.notice}</span>}
+        {local.notice&&<span role="status" className="text-gray-600 break-words">{safeDisplayError(local.notice)}</span>}
       </div>
-      {historyOpen&&<section className="shrink-0 max-h-[35%] overflow-y-auto border-b bg-white p-3 space-y-2 text-xs"><div className="flex justify-between"><strong>Sales saved on this browser</strong><button onClick={()=>setHistoryOpen(false)}>Close</button></div>{local.sales.length===0&&<p>No local sales.</p>}{[...local.sales].reverse().filter((s,i)=>s.state!=='synced'||i<50).map(s=><div key={s.id} className="border rounded p-2 flex flex-wrap items-center justify-between gap-2"><div className="min-w-0 break-all"><strong>{orderLabel(s.receipt)}</strong> · LKR {money(s.receipt.total)} · {s.state==='synced'?'Synced':s.state==='attention'?'Needs attention':'Pending sync'}<p>{new Date(s.payload.p_sold_at).toLocaleString()}</p>{s.error&&<p className="text-red-700">{s.error}</p>}</div><button className="border rounded px-2 py-1" onClick={()=>printOrderReceipt(s.receipt)}>Print</button></div>)}</section>}
+      {historyOpen&&<section className="shrink-0 max-h-[35%] overflow-y-auto border-b bg-white p-3 space-y-2 text-xs"><div className="flex justify-between"><strong>Sales saved on this browser</strong><button onClick={()=>setHistoryOpen(false)}>Close</button></div>{local.sales.length===0&&<p>No local sales.</p>}{[...local.sales].reverse().filter((s,i)=>s.state!=='synced'||i<50).map(s=><div key={s.id} className="border rounded p-2 flex flex-wrap items-center justify-between gap-2"><div className="min-w-0 break-all"><strong>{invoiceLabel(s.receipt)}</strong> · {orderLabel(s.receipt)} · LKR {money(s.receipt.total)} · {s.state==='synced'?'Synced':s.state==='attention'?'Needs attention':'Pending sync'}<p>{new Date(s.payload.p_sold_at).toLocaleString()}</p>{s.error&&<p className="text-red-700">{safeDisplayError(s.error)}</p>}</div><button className="border rounded px-2 py-1" onClick={()=>printOrderReceipt(s.receipt)}>Print</button></div>)}</section>}
       {/* Mobile Sticky Tab Bar */}
-      <div className="md:hidden flex bg-white border-b border-gray-200 sticky top-0 z-20 shrink-0">
+      <div className="pos-mode-tabs flex bg-white border-b border-gray-200 sticky top-0 z-20 shrink-0">
         <button
           onClick={() => setPosTab('products')}
           className={`flex-1 py-3 text-center text-sm font-semibold border-b-2 transition-all
@@ -297,9 +279,9 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
         </button>
       </div>
 
-      <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
+      <div className="pos-panels flex-1 min-h-0 flex flex-col overflow-hidden">
       {/* Left Panel - Product Catalog */}
-      <div className={`flex-col flex-1 min-h-0 h-full min-w-0 md:flex-none md:w-[60%] lg:w-auto lg:flex-1 ${posTab === 'products' ? 'flex' : 'hidden md:flex'}`}>
+      <div className={`pos-catalog flex-col flex-1 min-h-0 h-full min-w-0 ${posTab === 'products' ? 'pos-tab-current' : ''}`}>
         {/* Filters Top Bar */}
         <div className="p-4 bg-white border-b border-gray-200 space-y-3 shrink-0">
           <div className="flex items-center gap-3">
@@ -348,7 +330,7 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
               <p className="text-xs">Try adjusting your filters or search terms</p>
             </div>
           ) : (
-            <div className="grid grid-cols-2 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+            <div className="pos-product-grid grid grid-cols-2 gap-4">
               {filteredProducts.map(p => {
                 const outOfStock = p.quantity <= 0;
                 return (
@@ -415,12 +397,12 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
       </div>
 
       {/* Right Panel - Cart Sidebar */}
-      <div className={`bg-flora-brown text-flora-cream flex flex-col h-full min-h-0 shrink-0 border-l border-white/5 shadow-2xl transition-all duration-200 w-full md:w-[40%] lg:w-96 ${posTab === 'cart' ? 'flex' : 'hidden md:flex'}`}>
+      <div className={`pos-cart-panel bg-flora-brown text-flora-cream flex-col h-full min-h-0 shrink-0 border-l border-white/5 shadow-2xl w-full min-w-0 ${posTab === 'cart' ? 'pos-tab-current' : ''}`}>
         {/* Cart Header */}
         <div className="p-4 shrink-0 border-b border-white/10 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <ShoppingCart size={20} className="text-gold-400" />
-            <h2 className="font-serif text-lg font-semibold tracking-wide">POS Cart</h2>
+            <h2 className="font-serif text-lg font-semibold tracking-wide text-flora-cream">POS Cart</h2>
           </div>
           <span className="bg-white/15 px-2 py-0.5 rounded text-xs font-mono">
             {cart.reduce((sum, item) => sum + item.quantity, 0)} Items
@@ -496,55 +478,21 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
         </div>
 
         {/* Customer & Payment Form Area */}
-        <div className="border-t border-white/10 p-4 pb-safe space-y-4 bg-black/10 shrink-0 overflow-y-auto max-h-[70%]">
+        <div className="border-t border-white/10 p-4 pb-safe space-y-4 bg-black/10 shrink-0 overflow-y-auto max-h-[80%]">
           <div>
             <label className="text-[10px] uppercase tracking-wider text-flora-cream/60 font-medium block mb-1.5">
               Customer Mode
             </label>
             
-            {/* Mode Selectors */}
             <div className="flex gap-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setCustomerMode('walk-in');
-                  setCustomerPhone('');
-                  setCustomerName('');
-                  setCustomerEmail('');
-                  setCustomerId(null);
-                  setCustomerOrderCount(null);
-                  setSearchFeedback('');
-                }}
-                className={`flex-1 py-1 border text-[10px] rounded transition-all font-semibold uppercase tracking-wider
-                  ${customerMode === 'walk-in'
-                    ? 'bg-gold-500 border-gold-500 text-white'
-                    : 'border-white/10 hover:bg-white/5 text-flora-cream/80'}`}
-              >
-                Walk-in
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setCustomerMode('existing');
-                  setCustomerPhone('');
-                  setCustomerName('');
-                  setCustomerEmail('');
-                  setCustomerId(null);
-                  setCustomerOrderCount(null);
-                  setSearchFeedback('');
-                }}
-                className={`flex-1 py-1 border text-[10px] rounded transition-all font-semibold uppercase tracking-wider
-                  ${customerMode === 'existing'
-                    ? 'bg-gold-500 border-gold-500 text-white'
-                    : 'border-white/10 hover:bg-white/5 text-flora-cream/80'}`}
-              >
-                Existing
-              </button>
+              {([['walk-in','Walk-in'],['existing','Existing'],['guest','Guest']] as const).map(([mode,label])=>
+                <button key={mode} type="button" onClick={()=>resetCustomer(mode)} className={`flex-1 py-2 border rounded text-xs font-semibold ${customerMode===mode?'bg-gold-500 border-gold-500 text-white':'border-white/20 text-flora-cream/80'}`}>{label}</button>
+              )}
             </div>
           </div>
 
           {/* Form Fields depend on Mode */}
-          {customerMode === 'existing' ? (
+          {customerMode === 'guest' ? <p className="text-xs text-flora-cream/80">Guest sale — no customer details required.</p> : customerMode === 'existing' ? (
             <div className="space-y-2">
               <label className="text-[10px] uppercase tracking-wider text-flora-cream/60 font-medium block">
                 Existing Customer Lookup
@@ -552,10 +500,12 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
               <div className="flex gap-2">
                 <input
                   type="text"
-                  placeholder="Phone search..."
+                  placeholder="Mobile number..."
                   value={customerPhone}
-                  onChange={e => setCustomerPhone(e.target.value)}
-                  className="flex-1 px-3 py-1.5 bg-white/5 border border-white/10 text-xs rounded focus:outline-none focus:ring-1 focus:ring-gold-500 placeholder-white/30"
+                  onChange={e => changePhone(e.target.value)}
+                  inputMode="tel"
+                  onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();void handleCustomerPhoneSearch();}}}
+                  className="flex-1 min-w-0 px-3 py-1.5 bg-white/5 border border-white/10 text-xs rounded focus:outline-none focus:ring-1 focus:ring-gold-500 placeholder-white/30"
                 />
                 <button
                   type="button"
@@ -575,7 +525,7 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
 
               {customerOrderCount !== null && (
                 <p className="text-[10px] bg-white/10 border border-white/5 p-1 px-2 rounded font-medium text-gold-300">
-                  Customer Stats: <span className="font-bold text-white font-mono">{customerOrderCount}</span> orders processed
+                  <span className="font-bold text-white">{customerOrderCount}</span> orders · LKR {money(customerSpent||0)} spent
                 </p>
               )}
 
@@ -583,16 +533,19 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
                 <input
                   type="text"
                   placeholder="Name"
-                  readOnly
+                  aria-label="Customer name"
+                  disabled={searchingCustomer}
+                  onChange={e=>setCustomerName(e.target.value)}
                   value={customerName}
-                  className="px-3 py-1.5 bg-white/10 border border-white/10 text-xs rounded text-white/50 cursor-not-allowed"
+                  className="min-w-0 px-3 py-1.5 bg-white/10 border border-white/10 text-xs rounded text-white"
                 />
                 <input
-                  type="email"
-                  placeholder="Email"
+                  type="tel"
+                  placeholder="Mobile Number"
+                  aria-label="Customer mobile number"
+                  value={phoneKey(customerPhone) ? displayPhone(customerPhone) : ''}
                   readOnly
-                  value={customerEmail}
-                  className="px-3 py-1.5 bg-white/10 border border-white/10 text-xs rounded text-white/50 cursor-not-allowed"
+                  className="min-w-0 px-3 py-1.5 bg-white/10 border border-white/10 text-xs rounded text-white"
                 />
               </div>
             </div>
@@ -609,54 +562,28 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
                   placeholder="Name (Required)"
                   value={customerName}
                   onChange={e => setCustomerName(e.target.value)}
-                  className="px-3 py-1.5 bg-white/5 border border-white/10 text-xs rounded focus:outline-none focus:ring-1 focus:ring-gold-500 placeholder-white/30"
+                  className="min-w-0 px-3 py-1.5 bg-white/5 border border-white/10 text-xs rounded focus:outline-none focus:ring-1 focus:ring-gold-500 placeholder-white/30"
                 />
                 <input
                   type="text"
                   required
                   placeholder="Phone (Required)"
                   value={customerPhone}
-                  onChange={e => setCustomerPhone(e.target.value)}
-                  className="px-3 py-1.5 bg-white/5 border border-white/10 text-xs rounded focus:outline-none focus:ring-1 focus:ring-gold-500 placeholder-white/30"
+                  onChange={e => changePhone(e.target.value)}
+                  inputMode="tel"
+                  className="min-w-0 px-3 py-1.5 bg-white/5 border border-white/10 text-xs rounded focus:outline-none focus:ring-1 focus:ring-gold-500 placeholder-white/30"
                 />
               </div>
-
-              {showEmailField ? (
-                <div className="flex gap-2 items-center mt-2">
-                  <input
-                    type="email"
-                    placeholder="Email (Optional)"
-                    value={customerEmail}
-                    onChange={e => setCustomerEmail(e.target.value)}
-                    className="flex-1 px-3 py-1.5 bg-white/5 border border-white/10 text-xs rounded focus:outline-none focus:ring-1 focus:ring-gold-500 placeholder-white/30"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => { setShowEmailField(false); setCustomerEmail(''); }}
-                    className="text-[10px] text-flora-cream/50 hover:text-flora-cream font-medium"
-                  >
-                    Hide
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setShowEmailField(true)}
-                  className="text-[10px] text-gold-300 hover:text-gold-400 font-semibold block mt-1 hover:underline"
-                >
-                  + Add Email Address (Optional)
-                </button>
-              )}
             </div>
           )}
 
           {/* Fulfillment & Order Note */}
-          <div className="grid grid-cols-2 gap-2">
+          <div className="pos-payment-fields grid gap-2">
             <div>
               <label className="text-[10px] uppercase tracking-wider text-flora-cream/60 font-medium block mb-1">
                 Fulfillment
               </label>
-              <div className="px-3 py-1.5 bg-white/10 border border-white/10 text-xs rounded font-medium text-center cursor-default">
+              <div className="min-w-0 px-3 py-1.5 bg-white/10 border border-white/10 text-xs rounded font-medium text-center cursor-default">
                 Store Pickup
               </div>
             </div>
@@ -731,7 +658,7 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
           {/* Checkout Submit Button */}
           <button
             onClick={handleCompleteSale}
-            disabled={completing || !local.ready || local.busy || cart.length === 0 || (!local.online && paymentMethod !== 'Cash') || (paymentMethod === 'Cash' ? !cash.enough : !confirmedPayment)}
+            disabled={completing || searchingCustomer || !local.ready || local.busy || cart.length === 0 || (!local.online && paymentMethod !== 'Cash') || (paymentMethod === 'Cash' ? !cash.enough : !confirmedPayment)}
             className="w-full bg-gold-500 hover:bg-gold-600 disabled:bg-gold-800 disabled:cursor-not-allowed text-white text-sm font-semibold py-3 rounded transition-colors uppercase tracking-widest shadow-lg flex items-center justify-center gap-2"
           >
             {completing ? (
@@ -800,13 +727,14 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
                 <p className="font-semibold text-xs mt-2">{bill.title}</p>
               </div>
 
-              {createdOrder.sync_pending&&<p className="text-xs bg-amber-50 text-amber-900 p-2 rounded">Saved locally — pending sync. This is a temporary receipt; official ch-number is assigned by the database after sync.</p>}
+              {createdOrder.sync_pending&&<p className="text-xs bg-amber-50 text-amber-900 p-2 rounded">Saved locally — pending sync. Order ID is assigned after reconnection.</p>}
               {/* Order Meta Info */}
               <div className="py-3 text-[11px] space-y-1 text-gray-600 border-b border-dashed border-gray-300">
                 <div className="flex justify-between">
                   <span>Order ID:</span>
-                  <span className="font-mono font-semibold break-all text-right">{orderLabel(createdOrder)}</span>
+                  <span className="font-mono font-semibold text-right">{orderLabel(createdOrder)}</span>
                 </div>
+                <div className="flex justify-between"><span>Invoice No:</span><span className="font-mono font-semibold">{invoiceLabel(createdOrder)}</span></div>
                 <div className="flex justify-between">
                   <span>Date/Time:</span>
                   <span className="font-mono">{new Date(createdOrder.created_at).toLocaleString()}</span>
@@ -827,8 +755,8 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
                 {bill.showCustomer && createdOrder.customer_name && (
                   <div className="border-t border-gray-100 pt-1.5 mt-1.5 text-[10px]">
                     <p className="font-semibold text-gray-700">Customer Details:</p>
-                    <p>{createdOrder.customer_name} | {createdOrder.customer_phone}</p>
-                    <p className="text-gray-400">{createdOrder.customer_email || 'Walk-in (No Email)'}</p>
+                    <div className="flex justify-between gap-2"><span>Customer:</span><span className="font-medium text-right break-words">{createdOrder.customer_name}</span></div>
+                    {createdOrder.customer_phone && <div className="flex justify-between gap-2"><span>Mobile:</span><span className="font-medium text-right">{createdOrder.customer_phone}</span></div>}
                   </div>
                 )}
               </div>
@@ -912,6 +840,7 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
                   if(createdOrder.sync_pending){alert('Wait for the official order number before sharing.');return;}
                   const message = generateReceiptMessage({
                     orderId: orderLabel(createdOrder),
+                    invoiceNo:invoiceLabel(createdOrder),
                      cashReceived: createdOrder.cash_received,
                      changeAmount: createdOrder.change_amount,
                     customerName: createdOrder.customer_name,
