@@ -8,6 +8,7 @@ import type { Product, CartItem } from '@/types';
 import type { ReceiptSnapshot } from '@/lib/pos-receipt';
 import { makeLocalSale, type Cashier, type SalePayload } from '@/lib/pos-local';
 import { usePosLocal } from '@/lib/use-pos-local';
+import { parseCartQuantity } from '@/lib/cart-quantity';
 import { cashCalculation, money, receiptDetails, safeLogo, orderLabel, invoiceLabel, safeDisplayError, printOrderReceipt } from '@/lib/pos-receipt';
 import { phoneKey, displayPhone, type CustomerContact } from '@/lib/customer-directory';
 import { generateReceiptMessage, shareOnWhatsApp } from '@/lib/whatsapp';
@@ -34,6 +35,19 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
   
   // Cart State
   const [cart, setCart] = useState<CartItem[]>([]);
+  // Keep invalid/unfinished text visible without putting it into the bill.
+  const [quantityDrafts, setQuantityDrafts] = useState<Record<string, string>>({});
+  const cartBodyRef = useRef<HTMLDivElement>(null);
+  const checkoutRef = useRef<HTMLDivElement>(null);
+  const cartItemsRef = useRef<HTMLDivElement>(null);
+  const pendingReveal = useRef<string | null>(null);
+  const stockById = new Map(products.map(product => [product.id, product.quantity]));
+  const quantityError = (item: CartItem) => {
+    const draft = quantityDrafts[item.product.id];
+    const issue = parseCartQuantity(draft ?? String(item.quantity), stockById.get(item.product.id) ?? 0).error;
+    return issue || (draft !== undefined ? 'Confirm the quantity again.' : '');
+  };
+  const cartHasQuantityIssues = cart.some(item => !!quantityError(item));
   
   // Customer details and Mode Toggles
   const [customerMode, setCustomerMode] = useState<'walk-in' | 'existing' | 'guest'>('walk-in');
@@ -117,41 +131,84 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
     return matchesCategory && matchesSearch;
   });
 
+  const clearQuantityDraft = (productId: string) => {
+    setQuantityDrafts(prev => {
+      if (prev[productId] === undefined) return prev;
+      const next = {...prev};
+      delete next[productId];
+      return next;
+    });
+  };
+
+  const scrollCartTo = (target: HTMLElement | null, alignTop = false) => {
+    const body = cartBodyRef.current;
+    if (!body || !target || !body.clientHeight) return false;
+    // Scroll the cart only, not the catalogue or the admin page.
+    const viewport = body.getBoundingClientRect();
+    const rect = target.getBoundingClientRect();
+    if (alignTop || rect.top < viewport.top || rect.height > viewport.height) {
+      body.scrollTop += rect.top - viewport.top - 8;
+    } else if (rect.bottom > viewport.bottom) {
+      body.scrollTop += rect.bottom - viewport.bottom + 8;
+    }
+    return true;
+  };
+
+  useEffect(() => {
+    if (!pendingReveal.current) return;
+    const body = cartBodyRef.current;
+    const items = cartItemsRef.current;
+    // If all rows fit, return to the start so every added product is visible.
+    if (body?.clientHeight && items && items.offsetHeight <= body.clientHeight) {
+      body.scrollTop = 0;
+      pendingReveal.current = null;
+      return;
+    }
+    const target = document.getElementById(`pos-cart-item-${pendingReveal.current}`);
+    if (scrollCartTo(target)) pendingReveal.current = null;
+  }, [cart, posTab]);
+
   const addToCart = (product: Product) => {
-    if (product.quantity <= 0) return;
+    const stock = stockById.get(product.id) ?? 0;
+    const current = cart.find(item => item.product.id === product.id);
+    const result = parseCartQuantity(String((current?.quantity ?? 0) + 1), stock);
+    if (result.quantity === null) { alert(result.error); return; }
+    pendingReveal.current = product.id;
+    clearQuantityDraft(product.id);
     setCart(prev => {
       const existing = prev.find(item => item.product.id === product.id);
       if (existing) {
-        const newQty = Math.min(existing.quantity + 1, product.quantity);
-        if (newQty === existing.quantity) {
-          alert(`Cannot add more. Only ${product.quantity} units in stock.`);
-          return prev;
-        }
-        return prev.map(item => item.product.id === product.id ? { ...item, quantity: newQty } : item);
+        const checked = parseCartQuantity(String(existing.quantity + 1), stock);
+        if (checked.quantity === null) return prev;
+        const quantity = checked.quantity;
+        return prev.map(item => item.product.id === product.id ? {...item, quantity} : item);
       }
       return [...prev, { product, quantity: 1, cartItemId: product.id }];
     });
   };
 
-  const updateQty = (productId: string, delta: number) => {
-    setCart(prev => {
-      return prev.map(item => {
-        if (item.product.id === productId) {
-          const newQty = item.quantity + delta;
-          if (newQty <= 0) return null;
-          if (newQty > item.product.quantity) {
-            alert(`Only ${item.product.quantity} units available.`);
-            return item;
-          }
-          return { ...item, quantity: newQty };
-        }
-        return item;
-      }).filter(Boolean) as CartItem[];
-    });
+  const removeFromCart = (productId: string) => {
+    clearQuantityDraft(productId);
+    setCart(prev => prev.filter(item => item.product.id !== productId));
   };
 
-  const removeFromCart = (productId: string) => {
-    setCart(prev => prev.filter(item => item.product.id !== productId));
+  const typeQuantity = (productId: string, value: string) => {
+    const result = parseCartQuantity(value, stockById.get(productId) ?? 0);
+    if (result.quantity === null) {
+      setQuantityDrafts(prev => ({...prev, [productId]: value}));
+      return;
+    }
+    const quantity = result.quantity;
+    clearQuantityDraft(productId);
+    setCart(prev => prev.map(item => item.product.id === productId ? {...item, quantity} : item));
+  };
+
+  const updateQty = (productId: string, delta: number) => {
+    const item = cart.find(line => line.product.id === productId);
+    if (!item) return;
+    const next = item.quantity + delta;
+    if (next <= 0) { removeFromCart(productId); return; }
+    typeQuantity(productId, String(next));
   };
 
   const handleCustomerPhoneSearch = async () => {
@@ -187,6 +244,7 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
       alert('Your cart is empty.');
       return;
     }
+    if (cartHasQuantityIssues) { alert('Correct the invalid cart quantities before completing the sale.'); return; }
     if (searchingCustomer) return;
     if (customerMode !== 'guest' && (!customerName.trim() || !phoneKey(customerPhone))) {
       alert('Enter a customer name and valid mobile number, or select Guest.');
@@ -225,6 +283,9 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
 
   const handleNewSale = () => {
     setCart([]);
+    setQuantityDrafts({});
+    pendingReveal.current = null;
+    if (cartBodyRef.current) cartBodyRef.current.scrollTop = 0;
     resetCustomer('walk-in');
     setOrderNote('');
     setPaymentMethod('Cash');
@@ -404,22 +465,28 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
             <ShoppingCart size={20} className="text-gold-400" />
             <h2 className="font-serif text-lg font-semibold tracking-wide text-flora-cream">POS Cart</h2>
           </div>
-          <span className="bg-white/15 px-2 py-0.5 rounded text-xs font-mono">
-            {cart.reduce((sum, item) => sum + item.quantity, 0)} Items
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="bg-white/15 px-2 py-0.5 rounded text-xs font-mono whitespace-nowrap">
+              {cart.reduce((sum, item) => sum + item.quantity, 0)} Items
+            </span>
+            {cart.length > 0 && <button type="button" onClick={() => scrollCartTo(checkoutRef.current, true)} aria-label="Go to checkout details" className="text-xs font-semibold text-gold-300 hover:text-white underline underline-offset-2">Checkout ↓</button>}
+          </div>
         </div>
 
-        {/* Scrollable Cart Items List */}
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-3">
+        {/* The whole right panel scrolls; customer/payment fields cannot squeeze the item list. */}
+        <div ref={cartBodyRef} className="pos-cart-scroll flex-1 min-h-0 overflow-y-auto overscroll-contain">
+        <div ref={cartItemsRef} className="p-4 space-y-3" aria-label="Cart items">
           {cart.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center text-flora-cream/40 py-12">
+            <div className="flex flex-col items-center justify-center text-flora-cream/40 py-8">
               <ShoppingCart size={40} className="stroke-[1] mb-2" />
               <p className="font-serif text-sm">Cart is empty</p>
               <p className="text-[10px]">Click products on the left to add</p>
             </div>
           ) : (
-            cart.map(item => (
-              <div key={item.product.id} className="bg-white/5 border border-white/10 p-3 rounded space-y-2">
+            cart.map(item => {
+              const issue = quantityError(item);
+              return (
+              <div id={`pos-cart-item-${item.product.id}`} key={item.product.id} className="bg-white/5 border border-white/10 p-3 rounded space-y-2">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <p className="font-serif text-sm font-medium leading-snug line-clamp-2">
@@ -430,6 +497,8 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
                     </p>
                   </div>
                   <button
+                    type="button"
+                    aria-label={`Remove ${item.product.name}`}
                     onClick={() => removeFromCart(item.product.id)}
                     className="text-flora-cream/50 hover:text-red-400 p-0.5 transition-colors shrink-0"
                   >
@@ -437,22 +506,40 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
                   </button>
                 </div>
 
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center bg-white/10 rounded">
+                <div className="flex flex-wrap gap-2 items-center justify-between">
+                  <div className="flex shrink-0 items-center bg-white/10 rounded">
                     <button
+                      type="button"
+                      aria-label={`Decrease quantity for ${item.product.name}`}
                       onClick={() => updateQty(item.product.id, -1)}
-                      className="px-2 py-1 hover:bg-white/10 transition-colors rounded-l"
+                      className="p-2.5 hover:bg-white/10 transition-colors rounded-l"
                     >
-                      <Minus size={12} />
+                      <Minus size={14} />
                     </button>
-                    <span className="w-8 text-center text-xs font-mono font-bold">
-                      {item.quantity}
-                    </span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      aria-label={`Quantity for ${item.product.name}`}
+                      aria-invalid={!!issue}
+                      aria-describedby={issue ? `pos-qty-error-${item.product.id}` : undefined}
+                      value={quantityDrafts[item.product.id] ?? String(item.quantity)}
+                      onFocus={e => e.currentTarget.select()}
+                      onChange={e => typeQuantity(item.product.id, e.target.value)}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
+                        if (e.key === 'Escape') { e.preventDefault(); clearQuantityDraft(item.product.id); e.currentTarget.blur(); }
+                      }}
+                      className={`w-16 min-w-0 text-center text-sm font-mono font-bold rounded px-1 py-2 bg-white text-gray-900 outline-none border focus:ring-2 focus:ring-gold-400 ${issue ? 'border-red-500' : 'border-transparent'}`}
+                    />
                     <button
+                      type="button"
+                      aria-label={`Increase quantity for ${item.product.name}`}
+                      disabled={item.quantity >= (stockById.get(item.product.id) ?? 0)}
                       onClick={() => updateQty(item.product.id, 1)}
-                      className="px-2 py-1 hover:bg-white/10 transition-colors rounded-r"
+                      className="p-2.5 hover:bg-white/10 transition-colors rounded-r disabled:opacity-40"
                     >
-                      <Plus size={12} />
+                      <Plus size={14} />
                     </button>
                   </div>
                   
@@ -472,13 +559,14 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
                     </div>
                   </div>
                 </div>
+                {issue && <p id={`pos-qty-error-${item.product.id}`} role="alert" className="text-xs text-red-200">{issue} Total uses the last valid quantity.</p>}
               </div>
-            ))
+            );})
           )}
         </div>
 
         {/* Customer & Payment Form Area */}
-        <div className="border-t border-white/10 p-4 pb-safe space-y-4 bg-black/10 shrink-0 overflow-y-auto max-h-[80%]">
+        <div ref={checkoutRef} className="border-t border-white/10 p-4 pb-safe space-y-4 bg-black/10">
           <div>
             <label className="text-[10px] uppercase tracking-wider text-flora-cream/60 font-medium block mb-1.5">
               Customer Mode
@@ -656,9 +744,10 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
           ) : <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={confirmedPayment} onChange={e=>setConfirmedPayment(e.target.checked)}/> Confirm {paymentMethod === 'Bank' ? 'bank transfer' : paymentMethod.toLowerCase() + ' payment'} received (manual confirmation).</label>}
 
           {/* Checkout Submit Button */}
+          {cartHasQuantityIssues && <p role="alert" className="text-xs text-red-200">Correct the cart quantities before completing the sale.</p>}
           <button
             onClick={handleCompleteSale}
-            disabled={completing || searchingCustomer || !local.ready || local.busy || cart.length === 0 || (!local.online && paymentMethod !== 'Cash') || (paymentMethod === 'Cash' ? !cash.enough : !confirmedPayment)}
+            disabled={completing || searchingCustomer || cartHasQuantityIssues || !local.ready || local.busy || cart.length === 0 || (!local.online && paymentMethod !== 'Cash') || (paymentMethod === 'Cash' ? !cash.enough : !confirmedPayment)}
             className="w-full bg-gold-500 hover:bg-gold-600 disabled:bg-gold-800 disabled:cursor-not-allowed text-white text-sm font-semibold py-3 rounded transition-colors uppercase tracking-widest shadow-lg flex items-center justify-center gap-2"
           >
             {completing ? (
@@ -673,6 +762,7 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
               'Complete Sale'
             )}
           </button>
+        </div>
         </div>
       </div>
 
