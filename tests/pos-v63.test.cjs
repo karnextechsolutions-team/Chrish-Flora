@@ -1,0 +1,45 @@
+// Run from the project root: node tests/pos-v63.test.cjs
+const assert = require('node:assert/strict');
+const ts = require('typescript');
+const fs = require('node:fs');
+const Module = require('node:module');
+const cache={};
+function load(file) {
+ if(cache[file])return cache[file];
+ const m=new Module(file,module);
+ const original=m.require.bind(m);
+ m.require=name=>name==='./pos-receipt'?load('lib/pos-receipt.ts'):original(name);
+ m._compile(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,file);
+ return cache[file]=m.exports;
+}
+const {buildSalesCsv}=load('lib/sales-csv.ts');
+const {receiptHTML}=load('lib/pos-receipt.ts');
+const {makeLocalSale,upgradeInvoiceLedger,syncedSale}=load('lib/pos-local.ts');
+const p={id:'p1',name:'Red "Rose", bunch',sku:'ROSE-01',price:100,quantity:500};
+const p2={...p,id:'p2',name:'White Lily',sku:'LILY-01'};
+const payload={p_order_id:'sale-id',p_customer_id:null,p_name:'=FORMULA()',p_email:'',p_phone:'0771234567',p_note:'=1+1',p_method:'Cash',p_cash:30200,p_total:30200,p_items:[{product_id:p.id,quantity:300},{product_id:p2.id,quantity:2}],p_sold_at:'2026-12-30T20:30:00Z',p_invoice_number:'CHI-00044'};
+const s=makeLocalSale(payload,[{product:p,quantity:300},{product:p2,quantity:2}],{id:'cashier',name:'Cashier'},{name:'Chrish Flora',config:{logo:''}});
+const server={...s.receipt,order_number:'CH-0024',invoice_number:'CHI-00024',previous_invoice_number:'CHI-00044'};
+const completed=syncedSale(s,server);
+assert.equal(completed.receipt.invoice_number,'CHI-00024');
+assert.equal(completed.receipt.previous_invoice_number,'CHI-00044');
+assert.throws(()=>syncedSale(s,{...server,previous_invoice_number:'CHI-00999'}),/Unexpected/);
+const upgraded=upgradeInvoiceLedger({scope:'test',catalog:[p,p2],sales:[s,completed],invoicePool:['CHI-00045']});
+assert.equal(upgraded.numberingVersion,7);assert.deepEqual(upgraded.invoicePool,[]);
+assert.equal(upgraded.sales[0].payload.p_invoice_number,'CHI-00044');
+assert.equal(upgraded.sales[0].receipt.invoice_number,null);
+assert.equal(upgraded.sales[1].receipt.invoice_number,null);
+assert.equal(upgradeInvoiceLedger({numberingVersion:7,sales:[completed]}).sales[0].receipt.invoice_number,'CHI-00024');
+const csv=buildSalesCsv([completed.receipt],()=> 'Paid');
+assert(csv.startsWith('\uFEFF'));
+assert.equal(csv.split('\r\n').length,2);
+assert(csv.includes('"Product Names","Product SKUs","Total Quantity","Product Details (Qty × Unit Price)"'));
+assert(csv.includes('"Red ""Rose"", bunch; White Lily","ROSE-01; LILY-01","302"'));
+assert(csv.includes('300 @ LKR 100.00'));
+assert(csv.includes('"CH-0024","CHI-00024","CHI-00044"'));
+assert(csv.includes('"\'=FORMULA()"')); assert(csv.includes('"\'=1+1"'));
+assert(csv.includes('"30200","0","30200"'));
+assert(receiptHTML(completed.receipt).includes('Previous Invoice No'));
+const temporary=receiptHTML(upgraded.sales[0].receipt);
+assert(temporary.includes('Pending sync'));assert(temporary.includes('TEMPORARY RECEIPT'));assert(!temporary.includes('CHI-00044'));
+console.log('PASS: CSV product names/SKUs/quantity/details, formula escaping, one row/order, previous invoice labels, safe legacy queue upgrade, pending and synchronized receipts.');

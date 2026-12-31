@@ -9,7 +9,7 @@ import type { ReceiptSnapshot } from '@/lib/pos-receipt';
 import { makeLocalSale, type Cashier, type SalePayload } from '@/lib/pos-local';
 import { usePosLocal } from '@/lib/use-pos-local';
 import { parseCartQuantity } from '@/lib/cart-quantity';
-import { cashCalculation, money, receiptDetails, safeLogo, orderLabel, invoiceLabel, safeDisplayError, printOrderReceipt } from '@/lib/pos-receipt';
+import { cashCalculation, money, receiptDetails, safeLogo, orderLabel, invoiceLabel, previousInvoiceLabel, safeDisplayError, printOrderReceipt } from '@/lib/pos-receipt';
 import { phoneKey, displayPhone, type CustomerContact } from '@/lib/customer-directory';
 import { generateReceiptMessage, shareOnWhatsApp } from '@/lib/whatsapp';
 
@@ -305,14 +305,13 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
       <div className="shrink-0 border-b bg-white px-3 py-2 flex flex-wrap items-center gap-2 text-xs">
         <span className={`font-semibold ${local.online?'text-emerald-700':'text-amber-700'}`}>{local.online?'Connected / checking':'Offline — local cash sales'}</span>
         <span className="rounded bg-gray-100 px-2 py-1">Pending sync: {pendingCount}</span>
-        <span className="rounded bg-gray-100 px-2 py-1">Offline invoices ready: {local.invoiceCount}</span>
-        {!local.online&&local.invoiceCount===0&&<span className="text-amber-700">Invoice No will be assigned after sync.</span>}
+        {!local.online&&<span className="text-amber-700">Temporary receipt offline; Invoice No assigned after sync.</span>}
         {attentionCount>0&&<span className="font-semibold text-red-700">Needs attention: {attentionCount}</span>}
         <button type="button" onClick={()=>void local.sync(true)} disabled={!local.ready||local.busy} className="border rounded px-2 py-1 disabled:opacity-50">{local.busy?'Checking…':'Sync / retry'}</button>
         <button type="button" onClick={()=>setHistoryOpen(v=>!v)} className="border rounded px-2 py-1">Local sales</button>
         {local.notice&&<span role="status" className="text-gray-600 break-words">{safeDisplayError(local.notice)}</span>}
       </div>
-      {historyOpen&&<section className="shrink-0 max-h-[35%] overflow-y-auto border-b bg-white p-3 space-y-2 text-xs"><div className="flex justify-between"><strong>Sales saved on this browser</strong><button onClick={()=>setHistoryOpen(false)}>Close</button></div>{local.sales.length===0&&<p>No local sales.</p>}{[...local.sales].reverse().filter((s,i)=>s.state!=='synced'||i<50).map(s=><div key={s.id} className="border rounded p-2 flex flex-wrap items-center justify-between gap-2"><div className="min-w-0 break-all"><strong>{invoiceLabel(s.receipt)}</strong> · {orderLabel(s.receipt)} · LKR {money(s.receipt.total)} · {s.state==='synced'?'Synced':s.state==='attention'?'Needs attention':'Pending sync'}<p>{new Date(s.payload.p_sold_at).toLocaleString()}</p>{s.error&&<p className="text-red-700">{safeDisplayError(s.error)}</p>}</div><button className="border rounded px-2 py-1" onClick={()=>printOrderReceipt(s.receipt)}>Print</button></div>)}</section>}
+      {historyOpen&&<section className="shrink-0 max-h-[35%] overflow-y-auto border-b bg-white p-3 space-y-2 text-xs"><div className="flex justify-between"><strong>Sales saved on this browser</strong><button onClick={()=>setHistoryOpen(false)}>Close</button></div>{local.sales.length===0&&<p>No local sales.</p>}{[...local.sales].reverse().filter((s,i)=>s.state!=='synced'||i<50).map(s=><div key={s.id} className="border rounded p-2 flex flex-wrap items-center justify-between gap-2"><div className="min-w-0 break-all"><strong>{invoiceLabel(s.receipt)}</strong> · {orderLabel(s.receipt)} · LKR {money(s.receipt.total)} · {s.state==='synced'?'Synced':s.state==='attention'?'Needs attention':'Pending sync'}<p>{new Date(s.payload.p_sold_at).toLocaleString()}</p>{s.error&&<p className="text-red-700">{safeDisplayError(s.error)}</p>}</div><button className="border rounded px-2 py-1 disabled:opacity-50" disabled={s.state==='synced'&&!s.receipt.invoice_number} onClick={()=>printOrderReceipt(s.receipt)}>{s.state==='synced'&&!s.receipt.invoice_number?'Sync to refresh invoice':'Print'}</button></div>)}</section>}
       {/* Mobile Sticky Tab Bar */}
       <div className="pos-mode-tabs flex bg-white border-b border-gray-200 sticky top-0 z-20 shrink-0">
         <button
@@ -817,14 +816,14 @@ export default function POSClient({ initialProducts, initialCashier, initialRece
                 <p className="font-semibold text-xs mt-2">{bill.title}</p>
               </div>
 
-              {createdOrder.sync_pending&&<p className="text-xs bg-amber-50 text-amber-900 p-2 rounded">Saved locally — pending sync. Order ID is assigned after reconnection.</p>}
+              {createdOrder.sync_pending&&<p className="text-xs bg-amber-50 text-amber-900 p-2 rounded">Saved locally — pending sync. Final Invoice No and Order ID are assigned after sync.</p>}
               {/* Order Meta Info */}
               <div className="py-3 text-[11px] space-y-1 text-gray-600 border-b border-dashed border-gray-300">
                 <div className="flex justify-between">
                   <span>Order ID:</span>
                   <span className="font-mono font-semibold text-right">{orderLabel(createdOrder)}</span>
                 </div>
-                <div className="flex justify-between"><span>Invoice No:</span><span className="font-mono font-semibold">{invoiceLabel(createdOrder)}</span></div>
+                <div className="flex justify-between"><span>Invoice No:</span><span className="font-mono font-semibold">{invoiceLabel(createdOrder)}</span></div>{previousInvoiceLabel(createdOrder)&&<div className="flex justify-between"><span>Previous Invoice No:</span><span className="font-mono">{previousInvoiceLabel(createdOrder)}</span></div>}
                 <div className="flex justify-between">
                   <span>Date/Time:</span>
                   <span className="font-mono">{new Date(createdOrder.created_at).toLocaleString()}</span>

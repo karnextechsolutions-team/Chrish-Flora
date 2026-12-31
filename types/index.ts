@@ -30,6 +30,8 @@ export interface Product {
 export interface Order {
   order_number?: string;
   invoice_number?: string;
+  previous_invoice_number?: string | null;
+  pos_sold_at?: string | null;
   cash_received?: number | null;
   change_amount?: number | null;
   cashier_name?: string | null;

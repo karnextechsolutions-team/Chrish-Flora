@@ -8,7 +8,8 @@ import {
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import type { Order, OrderStatus } from '@/types';
-import { orderLabel, invoiceLabel, printOrderReceipt } from '@/lib/pos-receipt';
+import { orderLabel, invoiceLabel, previousInvoiceLabel, printOrderReceipt } from '@/lib/pos-receipt';
+import { buildSalesCsv } from '@/lib/sales-csv';
 import OrderStatusBadge from './OrderStatusBadge';
 import { formatPhoneForWhatsApp, generateReceiptMessage, shareOnWhatsApp } from '@/lib/whatsapp';
 
@@ -126,6 +127,8 @@ export default function SalesClient({ initialOrders, storeSettings, readOnly=fal
     const searchLower = searchQuery.toLowerCase();
     const matchesSearch = 
       invoiceLabel(o).toLowerCase().includes(searchLower) || orderLabel(o).toLowerCase().includes(searchLower) ||
+      (o.previous_invoice_number||'').toLowerCase().includes(searchLower) ||
+      (o.order_items||[]).some(i=>[i.product?.name,i.product?.sku].some(v=>(v||'').toLowerCase().includes(searchLower))) ||
       o.customer_name.toLowerCase().includes(searchLower) ||
       o.customer_phone.toLowerCase().includes(searchLower) ||
       (o.customer_email && o.customer_email.toLowerCase().includes(searchLower));
@@ -250,47 +253,7 @@ export default function SalesClient({ initialOrders, storeSettings, readOnly=fal
 
   // --- Export CSV Helper ---
   const handleExportCSV = () => {
-    const headers = [
-      'Order ID', 'Invoice No', 'Date', 'Time', 'Customer Name',
-      'Customer Phone', 'Customer Email',
-      'Fulfillment', 'Delivery Address',
-      'Distance (km)', 'Items Count',
-      'Subtotal (LKR)', 'Delivery Charge (LKR)',
-      'Total (LKR)', 'Payment Method',
-      'Payment Status', 'Order Status',
-      'Order Notes', 'Cashier'
-    ];
-    
-    const rows = filteredOrders.map(o => [
-      orderLabel(o),invoiceLabel(o),
-      new Date(o.created_at).toLocaleDateString('en-LK'),
-      new Date(o.created_at).toLocaleTimeString('en-LK'),
-      o.customer_name,
-      o.customer_phone,
-      o.customer_email || '',
-      o.fulfillment_method,
-      o.delivery_address || '',
-      o.delivery_distance_km?.toFixed(2) || '0',
-      (o.order_items?.length || 0).toString(),
-      o.subtotal.toString(),
-      o.delivery_charge.toString(),
-      o.total.toString(),
-      o.payment_method || 'Online',
-      getPaymentStatus(o),
-      o.status,
-      o.order_note || '',
-      o.cashier_id ? 'POS' : 'Online',
-    ]);
-    
-    const csv = [
-      headers.join(','),
-      ...rows.map(row => 
-        row.map(cell => 
-          `"${String(cell).replace(/"/g, '""')}"`
-        ).join(',')
-      )
-    ].join('\n');
-    
+    const csv = buildSalesCsv(filteredOrders, getPaymentStatus);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -381,7 +344,7 @@ export default function SalesClient({ initialOrders, storeSettings, readOnly=fal
             <Search className="absolute left-3.5 top-3 text-gold-600" size={16} />
             <input
               type="text"
-              placeholder="Search by Order ID, Invoice No, customer or phone..."
+              placeholder="Search by invoice, product, customer or phone..."
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
               className="w-full pl-10 pr-4 py-2 bg-gray-50 border-0 rounded-xl focus:outline-none focus:ring-1 focus:ring-gold text-sm text-gray-800 h-10 placeholder-gray-400"
@@ -644,7 +607,7 @@ export default function SalesClient({ initialOrders, storeSettings, readOnly=fal
                   {/* Order ID */}
                   <td className="px-4 py-4">
                     <p className="font-mono text-xs font-semibold text-gray-800">
-                      #{orderLabel(order)}<span className="block text-[10px] text-gray-500">{invoiceLabel(order)}</span>
+                      #{orderLabel(order)}<span className="block text-[10px] text-gray-500">{invoiceLabel(order)}</span>{previousInvoiceLabel(order)&&<span className="block text-[10px] text-gray-500">Previous: {previousInvoiceLabel(order)}</span>}
                     </p>
                     <div className="mt-1">
                       {isPosSale ? (
@@ -864,7 +827,7 @@ export default function SalesClient({ initialOrders, storeSettings, readOnly=fal
               {/* Top Row: ID & Status Badge */}
               <div className="flex justify-between items-center">
                 <span className="font-mono text-xs font-semibold text-gray-800">
-                  #{orderLabel(order)}<span className="block text-[10px] text-gray-500">{invoiceLabel(order)}</span>
+                  #{orderLabel(order)}<span className="block text-[10px] text-gray-500">{invoiceLabel(order)}</span>{previousInvoiceLabel(order)&&<span className="block text-[10px] text-gray-500">Previous: {previousInvoiceLabel(order)}</span>}
                 </span>
                 <div className="flex items-center gap-2">
                   {isPosSale ? (
